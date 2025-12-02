@@ -30,7 +30,7 @@ class Settings:
     AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")  # openai|gemini
     OPENAI_API_KEY: Optional[str] = os.getenv("OPENAI_API_KEY")
     OPENAI_BASE_URL: Optional[str] = os.getenv("OPENAI_BASE_URL")
-    GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY", "AIzaSyCInbV8U7tLhPr-PU1SCtJ8c0vjv7gtlpQ")
+    GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY", "")
     GEMINI_BASE_URL: Optional[str] = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
     
     # ngrok 配置

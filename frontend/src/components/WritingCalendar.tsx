@@ -85,7 +85,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
   const loadComprehensiveStats = async () => {
     try {
       setLoading(true)
-      const res = await fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/comprehensive`, { headers })
+      const res = await fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/comprehensive?t=${Date.now()}`, { headers, cache: 'no-store' })
       const j = await res.json()
       if (res.ok && j.ok) {
         setComprehensiveStats(j.data)
@@ -108,23 +108,23 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
     if (!stats || stats.word_count === 0) return null
 
     const badges = []
-    
+
     if (stats.word_count > 0) {
       badges.push(
-        <Badge 
-          key="words" 
-          count={stats.word_count > 99 ? '99+' : stats.word_count} 
+        <Badge
+          key="words"
+          count={stats.word_count.toLocaleString()}
           style={{ backgroundColor: '#52c41a' }}
           title={`${stats.word_count} 字`}
         />
       )
     }
-    
+
     if (stats.chapters_updated > 0) {
       badges.push(
-        <Badge 
-          key="chapters" 
-          count={stats.chapters_updated} 
+        <Badge
+          key="chapters"
+          count={stats.chapters_updated}
           style={{ backgroundColor: '#1677ff' }}
           title={`${stats.chapters_updated} 章节更新`}
         />
@@ -155,9 +155,9 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
     const monthStr = date.format('YYYY-MM')
     const monthData = comprehensiveStats.daily_stats.filter(stat => stat.date.startsWith(monthStr))
     const totalWords = monthData.reduce((sum, stat) => sum + stat.word_count, 0)
-    
+
     if (totalWords === 0) return null
-    
+
     return (
       <div className="text-center">
         <div className="text-xs text-gray-500">{totalWords} 字</div>
@@ -167,7 +167,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
 
   const renderWeeklyStats = () => {
     if (!comprehensiveStats) return null
-    
+
     return (
       <div className="space-y-4">
         {comprehensiveStats.weekly_stats.slice(0, 8).map((week, index) => (
@@ -197,7 +197,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
 
   const renderMonthlyStats = () => {
     if (!comprehensiveStats) return null
-    
+
     return (
       <div className="space-y-4">
         {comprehensiveStats.monthly_stats.slice(0, 6).map((month, index) => (
@@ -227,7 +227,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
 
   const renderYearlyStats = () => {
     if (!comprehensiveStats) return null
-    
+
     return (
       <div className="space-y-4">
         {comprehensiveStats.yearly_stats.map((year, index) => (
@@ -285,7 +285,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
             onSelect={onDateSelect}
             value={selectedDate}
           />
-          
+
           {/* 连续写作天数 */}
           <div className="mt-4 p-3 border rounded bg-orange-50">
             <Title level={5} className="text-orange-700 mb-3">连续写作记录</Title>
@@ -306,36 +306,36 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
               </Col>
             </Row>
           </div>
-          
+
           {/* 总体统计 */}
           <div className="mt-3 p-3 border rounded bg-green-50">
             <Title level={5} className="text-green-700">总体统计</Title>
             <Row gutter={16}>
               <Col span={6}>
-                <Statistic 
-                  title="总字数" 
-                  value={comprehensiveStats.summary.total_words} 
+                <Statistic
+                  title="总字数"
+                  value={comprehensiveStats.summary.total_words}
                   suffix="字"
                   valueStyle={{ fontSize: '16px' }}
                 />
               </Col>
               <Col span={6}>
-                <Statistic 
-                  title="总章节" 
+                <Statistic
+                  title="总章节"
                   value={comprehensiveStats.summary.total_chapters}
                   valueStyle={{ fontSize: '16px' }}
                 />
               </Col>
               <Col span={6}>
-                <Statistic 
-                  title="写作天数" 
+                <Statistic
+                  title="写作天数"
                   value={comprehensiveStats.summary.writing_days}
                   valueStyle={{ fontSize: '16px' }}
                 />
               </Col>
               <Col span={6}>
-                <Statistic 
-                  title="日均字数" 
+                <Statistic
+                  title="日均字数"
                   value={comprehensiveStats.summary.average_words_per_day}
                   suffix="字"
                   valueStyle={{ fontSize: '16px' }}
@@ -343,7 +343,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
               </Col>
             </Row>
           </div>
-          
+
           {/* 图例说明 */}
           <div className="mt-3 text-xs text-gray-500">
             <div className="flex items-center gap-4">
@@ -397,7 +397,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
 
   return (
     <Card size="small" title={<span><CalendarOutlined className="mr-2" />写作日历统计</span>}>
-      <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
+      <Tabs activeKey={activeTab} onChange={setActiveTab} destroyOnHidden items={tabItems} />
     </Card>
   )
 }

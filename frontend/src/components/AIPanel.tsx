@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Card, Button, Space, Input, Select, message } from 'antd'
+import { Card, Button, Space, Input, App } from 'antd'
 import { ThunderboltOutlined, SendOutlined, ClearOutlined, DownloadOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 
@@ -10,54 +10,40 @@ const { TextArea } = Input
 interface AIPanelProps {
   novelId: string
   onAppendResult?: (text: string) => void
+  selectedText?: string // 当前选中的文本
+  editorApi?: {
+    getSelectedText: () => string
+    replaceSelection: (text: string) => void
+    insertAtCursor: (text: string) => void
+  }
 }
 
-export default function AIPanel({ novelId, onAppendResult }: AIPanelProps) {
+export default function AIPanel({ novelId, onAppendResult, selectedText, editorApi }: AIPanelProps) {
   const { token } = useAuthStore()
-  const [promptTemplate, setPromptTemplate] = useState('请从这个点子出发，根据小说已有内容，扩展为一个完整的片段或剧情大纲。')
+  const { message } = App.useApp()
   const [inputSummary, setInputSummary] = useState('')
-  const [style, setStyle] = useState('默认')
-  const [isStreaming, setIsStreaming] = useState(false)
+  const [otherInput, setOtherInput] = useState('')
+  const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState('')
-  const controllerRef = useRef<AbortController | null>(null)
 
+  // 当有选中文本时，自动填入
   useEffect(() => {
-    const loadPrompt = async () => {
-      try {
-        const headers = { 'Authorization': `Bearer ${token}` }
-        // 先尝试小说级
-        let res = await fetch(`/api/utils/prompts?scope=novel&novel_id=${encodeURIComponent(novelId)}`, { headers })
-        let tpl: string | undefined
-        if (res.ok) {
-          const result = await res.json()
-          if (result.ok) tpl = result.data?.prompts?.expand?.sentence
-        }
-        if (!tpl) {
-          res = await fetch('/api/utils/prompts?scope=global', { headers })
-          if (res.ok) {
-            const result = await res.json()
-            if (result.ok) tpl = result.data?.prompts?.expand?.sentence
-          }
-        }
-        if (tpl) setPromptTemplate(tpl)
-      } catch (error) {
-        console.error('加载提示词失败:', error)
-      }
+    if (selectedText && selectedText.trim()) {
+      setInputSummary(selectedText.trim())
     }
-    loadPrompt()
-  }, [novelId, token])
+  }, [selectedText])
 
-  const startStream = async () => {
+  const startExpand = async () => {
     if (!inputSummary.trim()) {
       message.warning('请输入待扩写内容')
       return
     }
     try {
-      setIsStreaming(true)
+      setIsLoading(true)
       setResult('')
-      const controller = new AbortController()
-      controllerRef.current = controller
-      const response = await fetch('/api/ai/stream', {
+
+      // 使用AI服务进行扩写，让后端处理占位符替换
+      const response = await fetch('/api/ai/expand', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -65,54 +51,60 @@ export default function AIPanel({ novelId, onAppendResult }: AIPanelProps) {
         },
         body: JSON.stringify({
           novel_id: novelId,
-          prompt_template: promptTemplate,
           input_summary: inputSummary,
-          style,
+          other_input: otherInput,
           max_tokens: 1000
         }),
-        signal: controller.signal
       })
-      if (!response.ok || !response.body) {
-        message.error('流式请求失败')
-        setIsStreaming(false)
-        return
-      }
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder('utf-8')
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        const chunk = decoder.decode(value, { stream: true })
-        const lines = chunk.split('\n')
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const payload = line.slice(6)
-            if (payload === '[DONE]') break
-            setResult(prev => prev + payload)
-          }
+      if (response.ok) {
+        const result = await response.json()
+        if (result.ok) {
+          setResult(result.data.result_text)
+          message.success('句子扩写完成')
+        } else {
+          message.error(result.error?.msg || '生成失败')
         }
+      } else {
+        message.error('请求失败')
       }
     } catch (e: any) {
-      if (e?.name !== 'AbortError') message.error('生成失败')
+      message.error('生成失败')
     } finally {
-      setIsStreaming(false)
-      controllerRef.current = null
+      setIsLoading(false)
     }
-  }
-
-  const stopStream = () => {
-    controllerRef.current?.abort()
   }
 
   const clearAll = () => {
     setResult('')
     setInputSummary('')
+    setOtherInput('')
   }
 
   const appendToEditor = () => {
     if (!result) return
-    onAppendResult?.('\n' + result + '\n')
-    message.success('已插入到章节')
+
+    // 如果有编辑器API且有选中文本，则替换选中的文本
+    if (editorApi && selectedText && selectedText.trim()) {
+      editorApi.replaceSelection(result)
+      message.success('已替换选中文本')
+    } else if (editorApi) {
+      // 如果没有选中文本，则在光标位置插入
+      editorApi.insertAtCursor('\n' + result + '\n')
+      message.success('已插入到光标位置')
+    } else {
+      // 回退到原来的追加方式
+      onAppendResult?.('\n' + result + '\n')
+      message.success('已插入到章节')
+    }
+  }
+
+  const useSelectedText = () => {
+    if (selectedText && selectedText.trim()) {
+      setInputSummary(selectedText.trim())
+      message.success('已获取选中文本')
+    } else {
+      message.warning('请先在编辑器中选择文本')
+    }
   }
 
   return (
@@ -120,10 +112,9 @@ export default function AIPanel({ novelId, onAppendResult }: AIPanelProps) {
       title={<span><ThunderboltOutlined className="mr-2" />句子成段</span>}
       extra={
         <Space>
-          <Button type="primary" icon={<SendOutlined />} onClick={startStream} loading={isStreaming}>
+          <Button type="primary" icon={<SendOutlined />} onClick={startExpand} loading={isLoading}>
             句子成段
           </Button>
-          <Button danger onClick={stopStream} disabled={!isStreaming}>停止</Button>
           <Button icon={<ClearOutlined />} onClick={clearAll}>清空</Button>
           <Button icon={<DownloadOutlined />} onClick={appendToEditor} disabled={!result}>插入到章节</Button>
         </Space>
@@ -132,28 +123,29 @@ export default function AIPanel({ novelId, onAppendResult }: AIPanelProps) {
       styles={{ body: { height: 'calc(100% - 60px)' } }}
     >
       <div className="space-y-3">
-        <Select
-          value={style}
-          onChange={setStyle}
-          style={{ width: '100%' }}
-          options={[
-            { label: '默认', value: '默认' },
-            { label: '文艺', value: '文艺' },
-            { label: '热血', value: '热血' },
-            { label: '轻松', value: '轻松' },
-          ]}
-        />
-        <Input
-          value={promptTemplate}
-          onChange={(e) => setPromptTemplate(e.target.value)}
-          placeholder="提示词模板"
-        />
-        <TextArea
-          rows={5}
-          value={inputSummary}
-          onChange={(e) => setInputSummary(e.target.value)}
-          placeholder="输入一个点子或句子，扩展为完整片段..."
-        />
+        <div className="flex space-x-2">
+          <Button size="small" onClick={useSelectedText} disabled={!selectedText}>
+            获取选中文本
+          </Button>
+        </div>
+        <div>
+          <div className="text-sm font-medium mb-1">待扩写内容：</div>
+          <TextArea
+            rows={4}
+            value={inputSummary}
+            onChange={(e) => setInputSummary(e.target.value)}
+            placeholder="输入一个点子或句子，扩展为完整片段..."
+          />
+        </div>
+        <div>
+          <div className="text-sm font-medium mb-1">其他要求（可选）：</div>
+          <TextArea
+            rows={2}
+            value={otherInput}
+            onChange={(e) => setOtherInput(e.target.value)}
+            placeholder="例如：现代背景融合仙侠，不超过现代科技；仙侠占比>70%。"
+          />
+        </div>
         <TextArea
           rows={12}
           value={result}

@@ -6,7 +6,7 @@ import os
 import logging
 
 from app.config import settings
-from app.api import auth, novels, chapters, characters, ai, sync, tunnel, utils, versions, timeline, stats, power, reminders, writing, character_design
+from app.api import auth, novels, chapters, characters, ai, sync, utils, versions, timeline, stats, power, reminders, writing, character_design, inspiration_library, longform, config
 
 # 配置日志
 logging.basicConfig(
@@ -32,7 +32,7 @@ app = FastAPI(
 # CORS中间件配置
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS + ["*"] if settings.DEBUG else settings.ALLOWED_ORIGINS,
+    allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -47,12 +47,12 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 # 注册API路由
 app.include_router(auth.router, prefix="/api/auth", tags=["认证"])
+app.include_router(config.router, prefix="/api/config", tags=["模型配置"])
 app.include_router(novels.router, prefix="/api/novels", tags=["小说管理"])
 app.include_router(chapters.router, prefix="/api", tags=["章节管理"])
 app.include_router(characters.router, prefix="/api", tags=["角色管理"])
 app.include_router(ai.router, prefix="/api/ai", tags=["AI辅助"])
 app.include_router(sync.router, prefix="/api/sync", tags=["同步"])
-app.include_router(tunnel.router, prefix="/api/tunnel", tags=["隧道穿透"])
 app.include_router(utils.router, prefix="/api/utils", tags=["工具"])
 app.include_router(versions.router, prefix="/api", tags=["版本管理"])
 app.include_router(timeline.router, prefix="/api", tags=["时间线管理"])
@@ -61,6 +61,8 @@ app.include_router(power.router, prefix="/api", tags=["力量体系"])
 app.include_router(reminders.router, prefix="/api", tags=["写作提醒"])
 app.include_router(writing.router, prefix="/api/writing", tags=["写作管理"])
 app.include_router(character_design.router, prefix="/api/character-design", tags=["角色设计"])
+app.include_router(inspiration_library.router, tags=["灵感库"])
+app.include_router(longform.router, prefix="/api/longform", tags=["长篇生成"])
 
 @app.get("/")
 async def root():
@@ -81,4 +83,4 @@ async def health():
 if __name__ == "__main__":
     import uvicorn
     logger.info(f"Starting {settings.APP_NAME} on {settings.HOST}:{settings.PORT}")
-    uvicorn.run(app, host=settings.HOST, port=settings.PORT) 
+    uvicorn.run(app, host=settings.HOST, port=settings.PORT)

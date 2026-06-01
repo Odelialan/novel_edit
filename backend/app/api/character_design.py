@@ -3,6 +3,10 @@ from pydantic import BaseModel
 from typing import Optional
 import json
 import os
+from app.auth import get_current_user
+from app.services.file_service import file_service
+from app.services.prompt_library_service import prompt_library_service
+from app.utils.safe_io import safe_resolve
 
 router = APIRouter()
 
@@ -25,33 +29,37 @@ class NovelInfoResponse(BaseModel):
     data: Optional[dict] = None
 
 @router.get("/novel-info/{novel_id}", response_model=NovelInfoResponse)
-async def get_novel_info(novel_id: str):
+async def get_novel_info(
+    novel_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     """
     获取小说信息，用于自动填充角色设计参数
     """
     try:
         # 读取小说配置文件
-        novel_config_file = f"novel_repo/{novel_id}/novel_config.json"
+        novel_path = safe_resolve(file_service.novel_repo_path, novel_id, must_exist=True)
+        novel_config_file = novel_path / "novel_config.json"
         if not os.path.exists(novel_config_file):
             raise HTTPException(status_code=404, detail="小说配置文件不存在")
-        
+
         with open(novel_config_file, 'r', encoding='utf-8') as f:
             novel_config = json.load(f)
-        
+
         # 读取小说大纲
-        outline_file = f"novel_repo/{novel_id}/outlines/main_outline.md"
+        outline_file = novel_path / "outlines" / "main_outline.md"
         outline_content = ""
         if os.path.exists(outline_file):
             with open(outline_file, 'r', encoding='utf-8') as f:
                 outline_content = f.read()
-        
+
         # 读取角色信息
-        characters_file = f"novel_repo/{novel_id}/characters/characters.json"
+        characters_file = novel_path / "characters" / "characters.json"
         characters = []
         if os.path.exists(characters_file):
             with open(characters_file, 'r', encoding='utf-8') as f:
                 characters = json.load(f)
-        
+
         # 提取女主角信息
         heroine_profile = ""
         for char in characters:
@@ -64,7 +72,7 @@ async def get_novel_info(novel_id: str):
                 if char.get('profile'):
                     heroine_profile += f"详细设定：{json.dumps(char.get('profile'), ensure_ascii=False)}\n"
                 break
-        
+
         return NovelInfoResponse(
             success=True,
             message="获取小说信息成功",
@@ -76,27 +84,21 @@ async def get_novel_info(novel_id: str):
                 "novel_config": novel_config
             }
         )
-        
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"获取小说信息失败: {str(e)}")
 
 @router.post("/design-hero", response_model=CharacterDesignResponse)
-async def design_hero_character(request: CharacterDesignRequest):
+async def design_hero_character(
+    request: CharacterDesignRequest,
+    current_user: dict = Depends(get_current_user),
+):
     """
     设计男主角角色
     """
     try:
-        # 使用Python模块读取提示词
-        import sys
-        from app.services.file_service import file_service
-        
-        novel_repo_path = str(file_service.novel_repo_path)
-        if novel_repo_path not in sys.path:
-            sys.path.insert(0, novel_repo_path)
-        
-        from ai_prompts.prompts import get_character_prompt
-        prompt = get_character_prompt("男主角")
-        
+        prompt = prompt_library_service.get_prompt("character", "男主角")
+
         # 使用format方法替换占位符
         try:
             formatted_prompt = prompt.format(
@@ -113,7 +115,7 @@ async def design_hero_character(request: CharacterDesignRequest):
             formatted_prompt = formatted_prompt.replace("{PLOT_POINTS}", request.plot)
             formatted_prompt = formatted_prompt.replace("{CHARACTER_DESIGN}", request.character_design)
             formatted_prompt = formatted_prompt.replace("{HEROINE_ROLE}", request.heroine_profile or "")
-        
+
         # 返回处理后的提示词
         return CharacterDesignResponse(
             success=True,
@@ -125,27 +127,21 @@ async def design_hero_character(request: CharacterDesignRequest):
                 "parameters": {}
             }
         )
-        
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"生成男主角提示词失败: {str(e)}")
 
 @router.post("/design-heroine", response_model=CharacterDesignResponse)
-async def design_heroine_character(request: CharacterDesignRequest):
+async def design_heroine_character(
+    request: CharacterDesignRequest,
+    current_user: dict = Depends(get_current_user),
+):
     """
     设计女主角角色
     """
     try:
-        # 使用Python模块读取提示词
-        import sys
-        from app.services.file_service import file_service
-        
-        novel_repo_path = str(file_service.novel_repo_path)
-        if novel_repo_path not in sys.path:
-            sys.path.insert(0, novel_repo_path)
-        
-        from ai_prompts.prompts import get_character_prompt
-        prompt = get_character_prompt("女主角")
-        
+        prompt = prompt_library_service.get_prompt("character", "女主角")
+
         # 使用format方法替换占位符
         try:
             formatted_prompt = prompt.format(
@@ -162,7 +158,7 @@ async def design_heroine_character(request: CharacterDesignRequest):
             formatted_prompt = formatted_prompt.replace("{PLOT_POINTS}", request.plot)
             formatted_prompt = formatted_prompt.replace("{CHARACTER_DESIGN}", request.character_design)
             formatted_prompt = formatted_prompt.replace("{HERO_ROLE}", request.hero_profile or "")
-        
+
         # 返回处理后的提示词
         return CharacterDesignResponse(
             success=True,
@@ -174,31 +170,21 @@ async def design_heroine_character(request: CharacterDesignRequest):
                 "parameters": {}
             }
         )
-        
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"生成女主角提示词失败: {str(e)}")
 
 @router.get("/templates", response_model=CharacterDesignResponse)
-async def get_character_templates():
+async def get_character_templates(current_user: dict = Depends(get_current_user)):
     """
     获取角色设计模板信息
     """
     try:
         templates = {}
-        
-        # 使用Python模块读取提示词
-        import sys
-        from app.services.file_service import file_service
-        
-        novel_repo_path = str(file_service.novel_repo_path)
-        if novel_repo_path not in sys.path:
-            sys.path.insert(0, novel_repo_path)
-        
-        from ai_prompts.prompts import get_character_prompt
-        
+
         # 读取男主角模板
         try:
-            hero_prompt = get_character_prompt("男主角")
+            hero_prompt = prompt_library_service.get_prompt("character", "男主角")
             templates["hero"] = {
                 "parameters": {},
                 "style": "",
@@ -206,10 +192,10 @@ async def get_character_templates():
             }
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"获取男主角模板失败: {str(e)}")
-        
+
         # 读取女主角模板
         try:
-            heroine_prompt = get_character_prompt("女主角")
+            heroine_prompt = prompt_library_service.get_prompt("character", "女主角")
             templates["heroine"] = {
                 "parameters": {},
                 "style": "",
@@ -217,12 +203,12 @@ async def get_character_templates():
             }
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"获取女主角模板失败: {str(e)}")
-        
+
         return CharacterDesignResponse(
             success=True,
             message="获取角色设计模板成功",
             data=templates
         )
-        
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"获取模板信息失败: {str(e)}")

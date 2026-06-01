@@ -33,7 +33,7 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
   const [newPromptValue, setNewPromptValue] = useState('')
   const [newPromptType, setNewPromptType] = useState('random')
   const [activeTab, setActiveTab] = useState<string>('story_background')
-  
+
   const outlineWritingTypes = [
     { key: 'story_background', label: '故事背景设定' },
     { key: 'power_system', label: '力量体系' },
@@ -47,6 +47,12 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
   ]
 
   // 检查认证状态
+  useEffect(() => {
+    if (isAuthenticated && token) {
+      loadOutlineWritingPrompts()
+    }
+  }, [isAuthenticated, token])
+
   if (!isAuthenticated || !token) {
     return (
       <div style={{ textAlign: 'center', padding: '50px' }}>
@@ -56,26 +62,21 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
     )
   }
 
-  useEffect(() => {
-    loadOutlineWritingPrompts()
-  }, [token])
-
   const loadOutlineWritingPrompts = async () => {
     try {
       setLoading(true)
       const scope = novelId ? 'novel' : 'global'
-      const url = novelId 
+      const url = novelId
         ? `/api/utils/prompts?scope=${scope}&novel_id=${encodeURIComponent(novelId)}`
         : `/api/utils/prompts?scope=${scope}`
-      
+
       const response = await fetch(url, { headers })
       if (response.ok) {
         const result = await response.json()
         if (result.ok) {
           const outlineData = result.data?.prompts?.outline || {}
-          console.log('大纲提示词数据:', outlineData)
           // 将outline数据转换为outline_writing格式
-          const outlineWritingData = {}
+          const outlineWritingData: Record<string, { random: string; targeted: string }> = {}
           Object.keys(outlineData).forEach(key => {
             outlineWritingData[key] = {
               random: outlineData[key],
@@ -95,10 +96,10 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
   const saveOutlineWritingPrompt = async (key: string, type: string, value: string) => {
     try {
       const scope = novelId ? 'novel' : 'global'
-      const url = novelId 
+      const url = novelId
         ? `/api/utils/prompts?scope=${scope}&novel_id=${encodeURIComponent(novelId)}`
         : `/api/utils/prompts?scope=${scope}`
-      
+
       const response = await fetch(url, {
         method: 'POST',
         headers,
@@ -135,10 +136,10 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
 
     try {
       const scope = novelId ? 'novel' : 'global'
-      const url = novelId 
+      const url = novelId
         ? `/api/utils/prompts?scope=${scope}&novel_id=${encodeURIComponent(novelId)}`
         : `/api/utils/prompts?scope=${scope}`
-      
+
       const response = await fetch(url, {
         method: 'POST',
         headers,
@@ -172,7 +173,7 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
 
   const renderPromptEditor = (key: string, type: string, value: string) => {
     const isEditing = editingPrompt?.key === key && editingPrompt?.type === type
-    
+
     if (isEditing) {
       return (
         <div key={`${key}-${type}`} style={{ marginBottom: 16, padding: 16, border: '1px solid #d9d9d9', borderRadius: 6 }}>
@@ -186,9 +187,9 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
             style={{ marginBottom: 8 }}
           />
           <Space>
-            <Button 
-              type="primary" 
-              icon={<SaveOutlined />} 
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
               onClick={() => saveOutlineWritingPrompt(key, type, editingPrompt.value)}
             >
               保存
@@ -205,19 +206,19 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
       <div key={`${key}-${type}`} style={{ marginBottom: 16, padding: 16, border: '1px solid #d9d9d9', borderRadius: 6 }}>
         <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text strong>{type === 'random' ? '随机生成' : '定向生成'}</Text>
-          <Button 
-            type="text" 
-            icon={<EditOutlined />} 
+          <Button
+            type="text"
+            icon={<EditOutlined />}
             onClick={() => setEditingPrompt({ key, type, value })}
           >
             编辑
           </Button>
         </div>
-        <div style={{ 
-          backgroundColor: '#f5f5f5', 
-          padding: 12, 
-          borderRadius: 4, 
-          maxHeight: 200, 
+        <div style={{
+          backgroundColor: '#f5f5f5',
+          padding: 12,
+          borderRadius: 4,
+          maxHeight: 200,
           overflow: 'auto',
           whiteSpace: 'pre-wrap',
           fontSize: '12px'
@@ -231,7 +232,7 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
   const renderOutlineWritingTab = (outlineWritingType: string) => {
     const outlineWritingData = outlineWritingPrompts[outlineWritingType]
     if (!outlineWritingData) return <Text type="secondary">暂无数据</Text>
-    
+
     return (
       <div>
         <Title level={4}>{outlineWritingTypes.find(t => t.key === outlineWritingType)?.label}提示词</Title>
@@ -246,9 +247,9 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
       title={
         <div style={{ display: 'flex', alignItems: 'center' }}>
           {onBack && (
-            <Button 
-              type="text" 
-              icon={<ArrowLeftOutlined />} 
+            <Button
+              type="text"
+              icon={<ArrowLeftOutlined />}
               onClick={onBack}
               style={{ marginRight: 8 }}
             />
@@ -269,7 +270,7 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
       }
       loading={loading}
     >
-      <Breadcrumb 
+      <Breadcrumb
         style={{ marginBottom: 16 }}
         items={[
           { title: 'AI提示词管理' },
@@ -284,9 +285,10 @@ export default function AIPromptOutlineWriting({ novelId, onBack }: AIPromptOutl
         </Text>
       </div>
 
-      <Tabs 
-        defaultActiveKey="story_background" 
+      <Tabs
+        activeKey={activeTab}
         onChange={setActiveTab}
+        destroyOnHidden
         items={outlineWritingTypes.map(type => ({
           key: type.key,
           label: type.label,

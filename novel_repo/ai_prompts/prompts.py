@@ -9,6 +9,7 @@ from .styles import STYLES_PROMPTS
 from .world import WORLD_PROMPTS
 from .character import CHARACTER_PROMPTS
 from .outline import OUTLINE_PROMPTS
+from .longform import LONGFORM_PROMPTS
 
 # 统一提示词字典
 ALL_PROMPTS = {
@@ -21,30 +22,31 @@ ALL_PROMPTS = {
     "world": WORLD_PROMPTS,
     "character": CHARACTER_PROMPTS,
     "outline": OUTLINE_PROMPTS,
+    "longform": LONGFORM_PROMPTS,
 }
 
 def get_prompt(category: str, prompt_type: str = None) -> str:
     """
     获取指定分类和类型的提示词
-    
+
     Args:
         category: 提示词分类 (expand, inspiration, polish, summary, styles, world, character, outline)
         prompt_type: 提示词类型，如果为None则返回整个分类的字典
-    
+
     Returns:
         提示词字符串或字典
     """
     if category not in ALL_PROMPTS:
         raise ValueError(f"Unknown category: {category}")
-    
+
     prompts = ALL_PROMPTS[category]
-    
+
     if prompt_type is None:
         return prompts
-    
+
     if prompt_type not in prompts:
         raise ValueError(f"Unknown prompt_type '{prompt_type}' in category '{category}'")
-    
+
     return prompts[prompt_type]
 
 def list_categories() -> list:
@@ -55,17 +57,17 @@ def list_prompt_types(category: str) -> list:
     """列出指定分类下的所有提示词类型"""
     if category not in ALL_PROMPTS:
         raise ValueError(f"Unknown category: {category}")
-    
+
     return list(ALL_PROMPTS[category].keys())
 
 def format_prompt(prompt: str, **kwargs) -> str:
     """
     格式化提示词，替换占位符
-    
+
     Args:
         prompt: 原始提示词字符串
         **kwargs: 用于替换占位符的键值对
-    
+
     Returns:
         格式化后的提示词字符串
     """
@@ -119,3 +121,7 @@ def get_outline_prompt(prompt_type: str = "main_plot") -> str:
         return "请根据用户提供的信息生成相应的大纲内容。"
     except Exception as e:
         return "请根据用户提供的信息生成相应的大纲内容。"
+
+def get_longform_prompt(prompt_type: str = "chapter_draft") -> str:
+    """获取长篇生成提示词"""
+    return get_prompt("longform", prompt_type)

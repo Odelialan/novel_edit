@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Card, Button, Space, Input, Select, message, Typography } from 'antd'
+import { Card, Button, Space, Input, Typography, App } from 'antd'
 import { ThunderboltOutlined, SendOutlined, ClearOutlined, DownloadOutlined, FileTextOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 
@@ -12,41 +12,20 @@ interface AIParagraphExpandPanelProps {
   novelId: string
   onAppendResult?: (text: string) => void
   selectedText?: string // 当前选中的文本
+  editorApi?: {
+    getSelectedText: () => string
+    replaceSelection: (text: string) => void
+    insertAtCursor: (text: string) => void
+  }
 }
 
-export default function AIParagraphExpandPanel({ novelId, onAppendResult, selectedText }: AIParagraphExpandPanelProps) {
+export default function AIParagraphExpandPanel({ novelId, onAppendResult, selectedText, editorApi }: AIParagraphExpandPanelProps) {
   const { token } = useAuthStore()
-  const [promptTemplate, setPromptTemplate] = useState('请将以下简短剧情扩展为一整篇完整的剧情，丰富情节发展、人物互动和场景描述，使其更加生动详细。')
+  const { message } = App.useApp()
   const [inputSummary, setInputSummary] = useState('')
-  const [style, setStyle] = useState('默认')
+  const [otherInput, setOtherInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState('')
-
-  useEffect(() => {
-    const loadPrompt = async () => {
-      try {
-        const headers = { 'Authorization': `Bearer ${token}` }
-        // 先尝试小说级
-        let res = await fetch(`/api/utils/prompts?scope=novel&novel_id=${encodeURIComponent(novelId)}`, { headers })
-        let tpl: string | undefined
-        if (res.ok) {
-          const result = await res.json()
-          if (result.ok) tpl = result.data?.prompts?.expand?.paragraph
-        }
-        if (!tpl) {
-          res = await fetch('/api/utils/prompts?scope=global', { headers })
-          if (res.ok) {
-            const result = await res.json()
-            if (result.ok) tpl = result.data?.prompts?.expand?.paragraph
-          }
-        }
-        if (tpl) setPromptTemplate(tpl)
-      } catch (error) {
-        console.error('加载提示词失败:', error)
-      }
-    }
-    loadPrompt()
-  }, [novelId, token])
 
   // 当有选中文本时，自动填入
   useEffect(() => {
@@ -64,7 +43,7 @@ export default function AIParagraphExpandPanel({ novelId, onAppendResult, select
     try {
       setIsLoading(true)
       setResult('')
-      
+
       const response = await fetch('/api/ai/expand', {
         method: 'POST',
         headers: {
@@ -73,9 +52,9 @@ export default function AIParagraphExpandPanel({ novelId, onAppendResult, select
         },
         body: JSON.stringify({
           novel_id: novelId,
-          prompt_template: promptTemplate,
           input_summary: inputSummary,
-          style,
+          other_input: otherInput,
+          style: 'paragraph', // 使用paragraph模式
           max_tokens: 2000 // 段落成文需要更多token
         })
       })
@@ -101,12 +80,25 @@ export default function AIParagraphExpandPanel({ novelId, onAppendResult, select
   const clearAll = () => {
     setResult('')
     setInputSummary('')
+    setOtherInput('')
   }
 
   const appendToEditor = () => {
     if (!result) return
-    onAppendResult?.('\n' + result + '\n')
-    message.success('已插入到章节')
+
+    // 如果有编辑器API且有选中文本，则替换选中的文本
+    if (editorApi && selectedText && selectedText.trim()) {
+      editorApi.replaceSelection(result)
+      message.success('已替换选中文本')
+    } else if (editorApi) {
+      // 如果没有选中文本，则在光标位置插入
+      editorApi.insertAtCursor('\n' + result + '\n')
+      message.success('已插入到光标位置')
+    } else {
+      // 回退到原来的追加方式
+      onAppendResult?.('\n' + result + '\n')
+      message.success('已插入到章节')
+    }
   }
 
   const useSelectedText = () => {
@@ -142,33 +134,9 @@ export default function AIParagraphExpandPanel({ novelId, onAppendResult, select
         </div>
 
         <div className="flex space-x-2">
-          <Select
-            value={style}
-            onChange={setStyle}
-            style={{ width: 120 }}
-            size="small"
-            options={[
-              { label: '默认', value: '默认' },
-              { label: '文艺', value: '文艺' },
-              { label: '热血', value: '热血' },
-              { label: '轻松', value: '轻松' },
-              { label: '悬疑', value: '悬疑' },
-              { label: '言情', value: '言情' }
-            ]}
-          />
           <Button size="small" onClick={useSelectedText} disabled={!selectedText}>
             获取选中文本
           </Button>
-        </div>
-
-        <div>
-          <div className="text-sm font-medium mb-1">提示词模板：</div>
-          <Input
-            value={promptTemplate}
-            onChange={(e) => setPromptTemplate(e.target.value)}
-            placeholder="段落扩展提示词"
-            size="small"
-          />
         </div>
 
         <div>
@@ -178,6 +146,16 @@ export default function AIParagraphExpandPanel({ novelId, onAppendResult, select
             value={inputSummary}
             onChange={(e) => setInputSummary(e.target.value)}
             placeholder="输入简短的剧情梗概，如：主角在图书馆遇到了神秘女子..."
+          />
+        </div>
+
+        <div>
+          <div className="text-sm font-medium mb-1">其他要求（可选）：</div>
+          <TextArea
+            rows={2}
+            value={otherInput}
+            onChange={(e) => setOtherInput(e.target.value)}
+            placeholder="例如：现代背景融合仙侠，不超过现代科技；仙侠占比>70%。"
           />
         </div>
 

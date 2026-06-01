@@ -41,14 +41,16 @@ interface NovelProgress {
   id: string
   title: string
   word_count: number
+  chapter_word_count?: number
   chapters_count: number
+  target_words?: number
+  remaining_words?: number
+  word_count_source?: string
   last_updated: string
   progress_percentage: number
 }
 
-interface GlobalWritingTrackerProps {}
-
-export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
+export default function GlobalWritingTracker() {
   const { token } = useAuthStore()
   const headers = useMemo(() => ({ 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }), [token])
   const [globalStats, setGlobalStats] = useState<GlobalWritingStats | null>(null)
@@ -58,6 +60,7 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
   const [loading, setLoading] = useState(false)
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false)
   const [goalForm] = Form.useForm()
+  const formatWords = (value: number) => `${Number(value || 0).toLocaleString()} 字`
 
   useEffect(() => {
     loadGlobalStats()
@@ -66,11 +69,12 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
   const loadGlobalStats = async () => {
     try {
       setLoading(true)
+      const requestTime = Date.now()
       const [statsRes, goalsRes, dailyRes, novelsRes] = await Promise.all([
-        fetch('/api/writing/global/stats', { headers }),
-        fetch('/api/writing/global/goals', { headers }),
-        fetch('/api/writing/global/daily?days=30', { headers }),
-        fetch('/api/writing/global/novels-progress', { headers })
+        fetch(`/api/writing/global/stats?t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/writing/global/goals?t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/writing/global/daily?days=30&t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/writing/global/novels-progress?t=${requestTime}`, { headers, cache: 'no-store' })
       ])
 
       if (statsRes.ok) {
@@ -135,16 +139,16 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
       weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 7 * i))
       const weekEnd = new Date(weekStart)
       weekEnd.setDate(weekEnd.getDate() + 6)
-      
+
       const weekStats = dailyStats.filter(stat => {
         const statDate = new Date(stat.date)
         return statDate >= weekStart && statDate <= weekEnd
       })
-      
+
       const totalWords = weekStats.reduce((sum, stat) => sum + stat.word_count, 0)
       const totalChapters = weekStats.reduce((sum, stat) => sum + stat.chapters_updated, 0)
       const totalNovels = weekStats.reduce((sum, stat) => sum + stat.novels_updated, 0)
-      
+
       weekly.push({
         week: `第${4-i}周`,
         words: totalWords,
@@ -175,9 +179,24 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
         lineWidth: 2,
       },
     },
+    label: {
+      text: (datum: any) => datum.words > 0 ? Number(datum.words).toLocaleString() : '',
+      dy: -12,
+      style: {
+        fill: '#1f2937',
+        fontSize: 12,
+        fontWeight: 500,
+      },
+    },
     tooltip: {
-      showCrosshairs: true,
-      shared: true,
+      title: (datum: any) => datum?.date,
+      items: [
+        {
+          name: '字数',
+          field: 'words',
+          valueFormatter: (value: number) => formatWords(value),
+        },
+      ],
     },
   }
 
@@ -201,9 +220,24 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
         lineWidth: 2,
       },
     },
+    label: {
+      text: (datum: any) => datum.words > 0 ? Number(datum.words).toLocaleString() : '',
+      dy: -12,
+      style: {
+        fill: '#1f2937',
+        fontSize: 12,
+        fontWeight: 500,
+      },
+    },
     tooltip: {
-      showCrosshairs: true,
-      shared: true,
+      title: (datum: any) => datum?.week,
+      items: [
+        {
+          name: '字数',
+          field: 'words',
+          valueFormatter: (value: number) => formatWords(value),
+        },
+      ],
     },
   }
 
@@ -239,7 +273,7 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
             </div>
             <Progress percent={globalStats.progress_percentage} />
           </div>
-          
+
           <Row gutter={16}>
             <Col span={6}>
               <Statistic title="总字数" value={globalStats.total_words} suffix="字" />
@@ -324,8 +358,13 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
                     <div className="flex-1">
                       <div className="font-medium">{novel.title}</div>
                       <div className="text-sm text-gray-500">
-                        {novel.word_count} 字 · {novel.chapters_count} 章
+                        {(novel.chapter_word_count ?? novel.word_count).toLocaleString()} 字 · {novel.chapters_count} 章
                       </div>
+                      {typeof novel.remaining_words === 'number' && typeof novel.target_words === 'number' && (
+                        <div className="text-xs text-gray-400">
+                          剩余 {novel.remaining_words.toLocaleString()} 字 / 目标 {novel.target_words.toLocaleString()} 字
+                        </div>
+                      )}
                     </div>
                     <div className="text-right">
                       <div className="text-sm font-medium">{novel.progress_percentage}%</div>
@@ -350,8 +389,8 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
         {/* 字数曲线图表 */}
         <Col xs={24}>
           <Card size="small" title={<span><LineChartOutlined className="mr-2" />写作趋势分析</span>}>
-            <Tabs 
-              defaultActiveKey="daily" 
+            <Tabs
+              defaultActiveKey="daily"
               size="small"
               items={[
                 {
@@ -390,14 +429,14 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
 
                   return (
                     <div className="flex flex-col items-center gap-1">
-                      <Badge 
-                        count={stats.word_count} 
+                      <Badge
+                        count={stats.word_count.toLocaleString()}
                         style={{ backgroundColor: '#52c41a' }}
                         title={`${stats.word_count} 字`}
                       />
                       {stats.chapters_updated > 0 && (
-                        <Badge 
-                          count={stats.chapters_updated} 
+                        <Badge
+                          count={stats.chapters_updated}
                           style={{ backgroundColor: '#1677ff' }}
                           title={`${stats.chapters_updated} 章节更新`}
                         />
@@ -408,9 +447,9 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
                   const monthStr = date.format('YYYY-MM')
                   const monthData = dailyStats.filter(stat => stat.date.startsWith(monthStr))
                   const totalWords = monthData.reduce((sum, stat) => sum + stat.word_count, 0)
-                  
+
                   if (totalWords === 0) return null
-                  
+
                   return (
                     <div className="text-center">
                       <div className="text-xs text-gray-500">{totalWords} 字</div>
@@ -420,37 +459,37 @@ export default function GlobalWritingTracker({}: GlobalWritingTrackerProps) {
                 return null
               }}
             />
-            
+
             {/* 月度统计 */}
             <div className="mt-4 p-3 border rounded bg-blue-50">
               <Title level={5} className="text-blue-700">本月统计</Title>
               <Row gutter={16}>
                 <Col span={6}>
-                  <Statistic 
-                    title="总字数" 
-                    value={dailyStats.reduce((sum, stat) => sum + stat.word_count, 0)} 
+                  <Statistic
+                    title="总字数"
+                    value={dailyStats.reduce((sum, stat) => sum + stat.word_count, 0)}
                     suffix="字"
                     valueStyle={{ fontSize: '16px' }}
                   />
                 </Col>
                 <Col span={6}>
-                  <Statistic 
-                    title="章节更新" 
+                  <Statistic
+                    title="章节更新"
                     value={dailyStats.reduce((sum, stat) => sum + stat.chapters_updated, 0)}
                     valueStyle={{ fontSize: '16px' }}
                   />
                 </Col>
                 <Col span={6}>
-                  <Statistic 
-                    title="写作天数" 
+                  <Statistic
+                    title="写作天数"
                     value={dailyStats.filter(stat => stat.word_count > 0).length}
                     suffix={`/ ${dailyStats.length}`}
                     valueStyle={{ fontSize: '16px' }}
                   />
                 </Col>
                 <Col span={6}>
-                  <Statistic 
-                    title="日均字数" 
+                  <Statistic
+                    title="日均字数"
                     value={Math.round(dailyStats.reduce((sum, stat) => sum + stat.word_count, 0) / Math.max(dailyStats.filter(stat => stat.word_count > 0).length, 1))}
                     suffix="字"
                     valueStyle={{ fontSize: '16px' }}

@@ -52,6 +52,7 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
   const [loading, setLoading] = useState(false)
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false)
   const [goalForm] = Form.useForm()
+  const formatWords = (value: number) => `${Number(value || 0).toLocaleString()} 字`
 
   useEffect(() => {
     loadStats()
@@ -60,11 +61,12 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
   const loadStats = async () => {
     try {
       setLoading(true)
+      const requestTime = Date.now()
       const [progressRes, streakRes, goalsRes, dailyRes] = await Promise.all([
-        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/progress`, { headers }),
-        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/streak`, { headers }),
-        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/goals`, { headers }),
-        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/daily?days=30`, { headers })
+        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/progress?t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/streak?t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/goals?t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/novels/${encodeURIComponent(novelId)}/stats/daily?days=30&t=${requestTime}`, { headers, cache: 'no-store' })
       ])
 
       if (progressRes.ok) {
@@ -128,15 +130,15 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
       weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 7 * i))
       const weekEnd = new Date(weekStart)
       weekEnd.setDate(weekEnd.getDate() + 6)
-      
+
       const weekStats = dailyStats.filter(stat => {
         const statDate = new Date(stat.date)
         return statDate >= weekStart && statDate <= weekEnd
       })
-      
+
       const totalWords = weekStats.reduce((sum, stat) => sum + stat.word_count, 0)
       const totalChapters = weekStats.reduce((sum, stat) => sum + stat.chapters_updated, 0)
-      
+
       weekly.push({
         week: `第${4-i}周`,
         words: totalWords,
@@ -166,9 +168,24 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
         lineWidth: 2,
       },
     },
+    label: {
+      text: (datum: any) => datum.words > 0 ? Number(datum.words).toLocaleString() : '',
+      dy: -12,
+      style: {
+        fill: '#1f2937',
+        fontSize: 12,
+        fontWeight: 500,
+      },
+    },
     tooltip: {
-      showCrosshairs: true,
-      shared: true,
+      title: (datum: any) => datum?.date,
+      items: [
+        {
+          name: '字数',
+          field: 'words',
+          valueFormatter: (value: number) => formatWords(value),
+        },
+      ],
     },
   }
 
@@ -192,9 +209,24 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
         lineWidth: 2,
       },
     },
+    label: {
+      text: (datum: any) => datum.words > 0 ? Number(datum.words).toLocaleString() : '',
+      dy: -12,
+      style: {
+        fill: '#1f2937',
+        fontSize: 12,
+        fontWeight: 500,
+      },
+    },
     tooltip: {
-      showCrosshairs: true,
-      shared: true,
+      title: (datum: any) => datum?.week,
+      items: [
+        {
+          name: '字数',
+          field: 'words',
+          valueFormatter: (value: number) => formatWords(value),
+        },
+      ],
     },
   }
 
@@ -202,8 +234,8 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
     <Card  title={<span><TrophyOutlined className="mr-2" />写作统计</span>} extra={
       <Button  icon={<EditOutlined />} onClick={openGoalModal}>设置目标</Button>
     }>
-      <Tabs 
-        defaultActiveKey="overview" 
+      <Tabs
+        defaultActiveKey="overview"
         items={[
           {
             key: 'overview',
@@ -293,7 +325,7 @@ export default function WritingStatsPanel({ novelId }: WritingStatsPanelProps) {
                     <LinePlot {...chartConfig} />
                   </div>
                 </div>
-                
+
                 <div>
                   <Title level={5}><LineChartOutlined className="mr-2" />每周字数统计</Title>
                   <div style={{ height: '200px' }}>

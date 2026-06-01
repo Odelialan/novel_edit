@@ -1,20 +1,19 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { Card, Tabs, Space, Typography, message } from 'antd'
-import { 
-  ReadOutlined, 
-  ThunderboltOutlined, 
-  FileTextOutlined, 
-  EditOutlined 
+import { useState, useEffect, useCallback } from 'react'
+import { Card, Tabs, App } from 'antd'
+import {
+  ReadOutlined,
+  ThunderboltOutlined,
+  FileTextOutlined,
+  EditOutlined
 } from '@ant-design/icons'
 import ChapterSummaryPanel from './ChapterSummaryPanel'
 import FullNovelSummaryPanel from './FullNovelSummaryPanel'
 import AIPanel from './AIPanel'
 import AIParagraphExpandPanel from './AIParagraphExpandPanel'
 import AIRewritePanel from './AIRewritePanel'
-
-const { Title } = Typography
+import LongformGeneratorPanel from './LongformGeneratorPanel'
 
 interface SimplifiedAISidebarProps {
   novelId: string
@@ -24,24 +23,65 @@ interface SimplifiedAISidebarProps {
     title: string
   } | null
   onAppendResult?: (text: string) => void
+  editorApi?: {
+    getSelectedText: () => string
+    replaceSelection: (text: string) => void
+    insertAtCursor: (text: string) => void
+  } | null
 }
 
-export default function SimplifiedAISidebar({ 
-  novelId, 
-  chapterContent, 
-  currentChapter, 
-  onAppendResult
+export default function SimplifiedAISidebar({
+  novelId,
+  chapterContent,
+  currentChapter,
+  onAppendResult,
+  editorApi
 }: SimplifiedAISidebarProps) {
   const [activeTab, setActiveTab] = useState('summary')
+  const [selectedText, setSelectedText] = useState('')
+  const { message } = App.useApp()
 
-  // 获取选中文本的函数
-  const getSelectedText = () => {
-    // 尝试从全局编辑器API获取选中文本
-    if (typeof window !== 'undefined' && (window as any).__editorApi) {
-      return (window as any).__editorApi.getSelectedText() || ''
+  const getGlobalEditorApi = useCallback(() => {
+    if (typeof window === 'undefined') return null
+    return (window as any).__editorApi || null
+  }, [])
+
+  const getSelectedText = useCallback(() => {
+    const fromProp = editorApi?.getSelectedText?.() || ''
+    if (fromProp.trim()) return fromProp
+
+    const globalApi = getGlobalEditorApi()
+    const fromGlobal = globalApi?.getSelectedText?.() || ''
+    if (fromGlobal.trim()) return fromGlobal
+
+    if (typeof window !== 'undefined') {
+      return window.getSelection()?.toString() || ''
     }
     return ''
-  }
+  }, [editorApi, getGlobalEditorApi])
+
+  // 更新选中文本的函数
+  const updateSelectedText = useCallback(() => {
+    const text = getSelectedText()
+    setSelectedText(text)
+  }, [getSelectedText])
+
+  // 监听全局编辑器API的变化
+  useEffect(() => {
+    const checkEditorApi = () => {
+      if (editorApi || getGlobalEditorApi()) {
+        updateSelectedText()
+      }
+    }
+
+    // 初始检查
+    checkEditorApi()
+
+    // 定期检查（每500ms）
+    const interval = setInterval(checkEditorApi, 500)
+
+    return () => clearInterval(interval)
+  }, [editorApi, getGlobalEditorApi, updateSelectedText])
 
   const handleAppendResult = (text: string) => {
     if (onAppendResult) {
@@ -61,9 +101,9 @@ export default function SimplifiedAISidebar({
         </span>
       ),
       children: (
-        <ChapterSummaryPanel 
-          novelId={novelId} 
-          getText={() => chapterContent} 
+        <ChapterSummaryPanel
+          novelId={novelId}
+          getText={() => chapterContent}
           currentChapter={currentChapter}
         />
       )
@@ -77,8 +117,26 @@ export default function SimplifiedAISidebar({
         </span>
       ),
       children: (
-        <FullNovelSummaryPanel 
+        <FullNovelSummaryPanel
           novelId={novelId}
+        />
+      )
+    },
+    {
+      key: 'longform',
+      label: (
+        <span>
+          <ThunderboltOutlined className="mr-1" />
+          长篇生成
+        </span>
+      ),
+      children: (
+        <LongformGeneratorPanel
+          novelId={novelId}
+          chapterContent={chapterContent}
+          currentChapter={currentChapter}
+          onAppendResult={handleAppendResult}
+          editorApi={editorApi}
         />
       )
     },
@@ -91,9 +149,11 @@ export default function SimplifiedAISidebar({
         </span>
       ),
       children: (
-        <AIPanel 
-          novelId={novelId} 
-          onAppendResult={handleAppendResult} 
+        <AIPanel
+          novelId={novelId}
+          onAppendResult={handleAppendResult}
+          selectedText={selectedText}
+          editorApi={editorApi || undefined}
         />
       )
     },
@@ -106,10 +166,11 @@ export default function SimplifiedAISidebar({
         </span>
       ),
       children: (
-        <AIParagraphExpandPanel 
-          novelId={novelId} 
+        <AIParagraphExpandPanel
+          novelId={novelId}
           onAppendResult={handleAppendResult}
-          selectedText={getSelectedText()}
+          selectedText={selectedText}
+          editorApi={editorApi || undefined}
         />
       )
     },
@@ -122,21 +183,21 @@ export default function SimplifiedAISidebar({
         </span>
       ),
       children: (
-        <AIRewritePanel 
-          novelId={novelId} 
+        <AIRewritePanel
+          novelId={novelId}
           editorApi={{
             getSelectedText: getSelectedText,
             replaceSelection: (text: string) => {
-              if (typeof window !== 'undefined' && (window as any).__editorApi) {
-                (window as any).__editorApi.replaceSelection(text)
-              }
+              const api = editorApi || getGlobalEditorApi()
+              if (api) api.replaceSelection(text)
+              else onAppendResult?.(`\n${text}\n`)
             },
             insertAtCursor: (text: string) => {
-              if (typeof window !== 'undefined' && (window as any).__editorApi) {
-                (window as any).__editorApi.insertAtCursor(text)
-              }
+              const api = editorApi || getGlobalEditorApi()
+              if (api) api.insertAtCursor(text)
+              else onAppendResult?.(text)
             }
-          }} 
+          }}
         />
       )
     }
@@ -157,6 +218,7 @@ export default function SimplifiedAISidebar({
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
+          destroyOnHidden
           items={tabItems}
           className="h-full"
           tabPosition="top"

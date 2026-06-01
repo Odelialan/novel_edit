@@ -15,7 +15,7 @@ interface LoginFormProps {
 export default function LoginForm({ visible, onClose }: LoginFormProps) {
   const [loading, setLoading] = useState(false)
   const [activeTab, setActiveTab] = useState('login')
-  const { login, setup } = useAuthStore()
+  const { login, register } = useAuthStore()
   const [form] = Form.useForm()
   const { message } = App.useApp()
 
@@ -38,7 +38,7 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
     }
   }
 
-  const handleSetup = async (values: { email: string; password: string; confirmPassword: string }) => {
+  const handleRegister = async (values: { email: string; password: string; confirmPassword: string }) => {
     if (values.password !== values.confirmPassword) {
       message.error('两次输入的密码不一致')
       return
@@ -46,16 +46,16 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
 
     setLoading(true)
     try {
-      const success = await setup(values.email, values.password)
-      if (success) {
-        message.success('初始化成功！请登录')
+      const result = await register(values.email, values.password)
+      if (result.success) {
+        message.success(result.message || '注册成功！请登录')
         setActiveTab('login')
         form.resetFields()
       } else {
-        message.error('初始化失败，可能已经设置过用户')
+        message.error(result.message || '注册失败')
       }
     } catch (error) {
-      message.error('初始化失败，请重试')
+      message.error('注册失败，请重试')
     } finally {
       setLoading(false)
     }
@@ -100,9 +100,9 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
           </Form.Item>
 
           <Form.Item>
-            <Button 
-              type="primary" 
-              htmlType="submit" 
+            <Button
+              type="primary"
+              htmlType="submit"
               loading={loading}
               block
               size="large"
@@ -113,13 +113,13 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
 
           <div className="text-center">
             <Text type="secondary">
-              首次使用？
-              <Button 
-                type="link" 
+              没有账号？
+              <Button
+                type="link"
                 size="small"
-                onClick={() => setActiveTab('setup')}
+                onClick={() => setActiveTab('register')}
               >
-                初始化系统
+                去注册
               </Button>
             </Text>
           </div>
@@ -127,12 +127,12 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
       )
     },
     {
-      key: 'setup',
-      label: '初始化',
+      key: 'register',
+      label: '注册',
       children: (
         <Form
           form={form}
-          onFinish={handleSetup}
+          onFinish={handleRegister}
           layout="vertical"
           requiredMark={false}
         >
@@ -179,22 +179,22 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
           </Form.Item>
 
           <Form.Item>
-            <Button 
-              type="primary" 
-              htmlType="submit" 
+            <Button
+              type="primary"
+              htmlType="submit"
               loading={loading}
               block
               size="large"
             >
-              初始化系统
+              注册
             </Button>
           </Form.Item>
 
           <div className="text-center">
             <Text type="secondary">
               已有账号？
-              <Button 
-                type="link" 
+              <Button
+                type="link"
                 size="small"
                 onClick={() => setActiveTab('login')}
               >
@@ -215,7 +215,7 @@ export default function LoginForm({ visible, onClose }: LoginFormProps) {
       footer={null}
       width={400}
     >
-      <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
+      <Tabs activeKey={activeTab} onChange={setActiveTab} destroyOnHidden items={tabItems} />
     </Modal>
   )
-} 
+}

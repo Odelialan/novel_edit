@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Card, Form, Input, Select, Button, Space, message, Tabs, Typography, List, Tag, Divider, Row, Col } from 'antd'
+import { Card, Form, Input, Select, Button, Space, Tabs, Typography, List, Tag, Divider, Row, Col, App } from 'antd'
 import { RobotOutlined, BulbOutlined, GlobalOutlined, HistoryOutlined, ThunderboltOutlined, SaveOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 
@@ -23,6 +23,7 @@ interface GenerationResult {
 
 export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
   const { token } = useAuthStore()
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const [results, setResults] = useState<GenerationResult[]>([])
   const [loading, setLoading] = useState(false)
@@ -39,11 +40,11 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
 
   const loadPrompt = async () => {
     try {
-      const res = await fetch('/api/utils/prompts?scope=global', { headers })
+      const res = await fetch('/api/utils/prompts?scope=global&type=world&subtype=random', { headers })
       if (res.ok) {
         const result = await res.json()
-        if (result.ok) {
-          setPromptTemplate(result.data?.prompts?.world?.random || '')
+        if (result.ok && result.data?.prompt) {
+          setPromptTemplate(result.data.prompt)
         }
       }
     } catch (error) {
@@ -88,74 +89,9 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
         fullPrompt = fullPrompt.replace('{HEROINE_ROLE}', values.heroine_role || '（自动生成）')
         fullPrompt = fullPrompt.replace('{HERO_ROLE}', values.hero_role || '（自动生成）')
       } else {
-        // 如果API加载失败，使用默认提示词
-        switch (type) {
-          case 'setting':
-            fullPrompt = `基于以下要素生成世界观设定：
-类型：${values.genre || '奇幻'}
-风格：${values.style || '史诗'}
-元素：${values.elements || '魔法、剑术'}
-要求：${values.requirements || '详细且富有想象力'}
-
-请生成包含以下内容的设定：
-1. 世界背景
-2. 核心规则
-3. 特色元素
-4. 文化特色`
-            promptType = '世界观设定'
-            break
-
-          case 'location':
-            fullPrompt = `基于以下要素生成地点描述：
-地点类型：${values.locationType || '城市'}
-地理位置：${values.geography || '平原'}
-文化背景：${values.culture || '古代'}
-特色要求：${values.features || '繁华、神秘'}
-
-请生成包含以下内容的描述：
-1. 地理特征
-2. 建筑风格
-3. 人文环境
-4. 历史传说`
-            promptType = '地点描述'
-            break
-
-          case 'history':
-            fullPrompt = `基于以下要素生成历史事件：
-时代背景：${values.era || '古代'}
-事件类型：${values.eventType || '战争'}
-影响范围：${values.scope || '全国'}
-重要程度：${values.importance || '重大'}
-
-请生成包含以下内容的历史：
-1. 事件背景
-2. 发展过程
-3. 关键人物
-4. 历史影响`
-            promptType = '历史事件'
-            break
-
-          case 'culture':
-            fullPrompt = `基于以下要素生成文化设定：
-文化类型：${values.cultureType || '魔法文化'}
-社会结构：${values.socialStructure || '等级制'}
-信仰体系：${values.beliefSystem || '多神教'}
-艺术特色：${values.artStyle || '古典'}
-
-请生成包含以下内容的文化：
-1. 社会制度
-2. 信仰体系
-3. 艺术文化
-4. 风俗习惯`
-            promptType = '文化设定'
-            break
-
-          default:
-            fullPrompt = `基于以下要素生成内容：
-类型：${values.genre || '奇幻'}
-要求：${values.requirements || '详细且富有想象力'}`
-            promptType = '通用生成'
-        }
+        // 如果API加载失败，使用从文件加载的提示词
+        fullPrompt = promptTemplate || '请根据用户提供的信息生成世界观相关内容。'
+        promptType = type
       }
 
       // 调用AI API生成内容
@@ -248,8 +184,8 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
           <div className="flex justify-between items-center mb-2">
             <div className="text-sm font-medium">当前提示词模板：</div>
             <Space>
-              <Button 
-                size="small" 
+              <Button
+                size="small"
                 onClick={() => {
                   setEditingPrompt(promptTemplate)
                   setIsEditingPrompt(true)
@@ -257,8 +193,8 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
               >
                 编辑
               </Button>
-              <Button 
-                size="small" 
+              <Button
+                size="small"
                 onClick={() => {
                   navigator.clipboard.writeText(promptTemplate)
                   message.success('已复制到剪贴板')
@@ -277,8 +213,8 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                 className="mb-2"
               />
               <Space>
-                <Button 
-                  size="small" 
+                <Button
+                  size="small"
                   type="primary"
                   onClick={() => {
                     setPromptTemplate(editingPrompt)
@@ -288,7 +224,7 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                 >
                   保存
                 </Button>
-                <Button 
+                <Button
                   size="small"
                   onClick={() => {
                     setEditingPrompt(promptTemplate)
@@ -306,7 +242,7 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
           )}
         </div>
       )}
-      
+
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}
@@ -339,26 +275,26 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                     </Form.Item>
                   </Col>
                 </Row>
-                
+
                 <Form.Item name="elements" label="核心元素">
                   <Input placeholder="如：魔法、剑术、科技、超能力等" />
                 </Form.Item>
-                
+
                 <Form.Item name="requirements" label="特殊要求">
                   <TextArea rows={3} placeholder="描述你希望的世界观特色和要求" />
                 </Form.Item>
-                
+
                 <Form.Item name="context" label="已有背景（可选）">
                   <TextArea rows={3} placeholder="已有的世界观设定或背景信息" />
                 </Form.Item>
-                
+
                 <Form.Item name="tags" label="标签">
                   <Select mode="tags" placeholder="输入标签，回车确认" />
                 </Form.Item>
-                
-                <Button 
-                  type="primary" 
-                  icon={<BulbOutlined />} 
+
+                <Button
+                  type="primary"
+                  icon={<BulbOutlined />}
                   onClick={() => generateContent('setting')}
                   loading={loading}
                   block
@@ -397,22 +333,22 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                     </Form.Item>
                   </Col>
                 </Row>
-                
+
                 <Form.Item name="culture" label="文化背景">
                   <Input placeholder="如：古代、现代、魔法、科技等" />
                 </Form.Item>
-                
+
                 <Form.Item name="features" label="特色要求">
                   <TextArea rows={3} placeholder="描述你希望的地点特色" />
                 </Form.Item>
-                
+
                 <Form.Item name="tags" label="标签">
                   <Select mode="tags" placeholder="输入标签，回车确认" />
                 </Form.Item>
-                
-                <Button 
-                  type="primary" 
-                  icon={<GlobalOutlined />} 
+
+                <Button
+                  type="primary"
+                  icon={<GlobalOutlined />}
                   onClick={() => generateContent('location')}
                   loading={loading}
                   block
@@ -451,7 +387,7 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                     </Form.Item>
                   </Col>
                 </Row>
-                
+
                 <Row gutter={16}>
                   <Col span={12}>
                     <Form.Item name="scope" label="影响范围">
@@ -474,14 +410,14 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                     </Form.Item>
                   </Col>
                 </Row>
-                
+
                 <Form.Item name="tags" label="标签">
                   <Select mode="tags" placeholder="输入标签，回车确认" />
                 </Form.Item>
-                
-                <Button 
-                  type="primary" 
-                  icon={<HistoryOutlined />} 
+
+                <Button
+                  type="primary"
+                  icon={<HistoryOutlined />}
                   onClick={() => generateContent('history')}
                   loading={loading}
                   block
@@ -519,7 +455,7 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                     </Form.Item>
                   </Col>
                 </Row>
-                
+
                 <Row gutter={16}>
                   <Col span={12}>
                     <Form.Item name="beliefSystem" label="信仰体系">
@@ -542,14 +478,14 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                     </Form.Item>
                   </Col>
                 </Row>
-                
+
                 <Form.Item name="tags" label="标签">
                   <Select mode="tags" placeholder="输入标签，回车确认" />
                 </Form.Item>
-                
-                <Button 
-                  type="primary" 
-                  icon={<ThunderboltOutlined />} 
+
+                <Button
+                  type="primary"
+                  icon={<ThunderboltOutlined />}
                   onClick={() => generateContent('culture')}
                   loading={loading}
                   block
@@ -570,10 +506,10 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                   renderItem={(result) => (
                     <List.Item
                       actions={[
-                        <Button 
-                          key="save" 
-                          size="small" 
-                          icon={<SaveOutlined />} 
+                        <Button
+                          key="save"
+                          size="small"
+                          icon={<SaveOutlined />}
                           onClick={() => saveToOutline(result)}
                         >
                           保存到大纲
@@ -592,8 +528,8 @@ export default function AIWorldPanel({ novelId }: AIWorldPanelProps) {
                         description={
                           <div>
                             <div className="text-gray-600 mb-2">
-                              {result.content.length > 150 
-                                ? `${result.content.substring(0, 150)}...` 
+                              {result.content.length > 150
+                                ? `${result.content.substring(0, 150)}...`
                                 : result.content
                               }
                             </div>

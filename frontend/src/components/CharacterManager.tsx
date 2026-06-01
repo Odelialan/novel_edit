@@ -42,6 +42,7 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
   const [isLoading, setIsLoading] = useState(false)
   const [searchText, setSearchText] = useState('')
   const [isCreateModalVisible, setIsCreateModalVisible] = useState(false)
+  const [isCreatingCharacter, setIsCreatingCharacter] = useState(false)
   const [isEditModalVisible, setIsEditModalVisible] = useState(false)
   const [editingCharacter, setEditingCharacter] = useState<Character | null>(null)
   const [createForm] = Form.useForm()
@@ -54,7 +55,10 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
   const [currentPrompt, setCurrentPrompt] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize] = useState(1) // 每页只显示一个角色
-  
+
+  // 角色重要性排序
+  const roleTypeOrder = ['女主角', '男主角', '女二', '男二', '配角', '反派']
+
   const roleTypeOptions = [
     { value: '男主角', label: '男主角' },
     { value: '女主角', label: '女主角' },
@@ -64,15 +68,118 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
     { value: '反派', label: '反派' }
   ]
 
+  const getApiErrorMessage = (data: any, fallback: string) => {
+    return data?.error?.msg || data?.detail || fallback
+  }
+
+  const splitCommaList = (value: unknown): string[] => {
+    if (!value || typeof value !== 'string') return []
+    return value.split(',').map(item => item.trim()).filter(Boolean)
+  }
+
+  const parseOptionalAge = (value: unknown): number | undefined => {
+    if (value === undefined || value === null || value === '') return undefined
+    const match = String(value).match(/\d+/)
+    return match ? Number(match[0]) : undefined
+  }
+
+  const parseProfile = (value: unknown): Record<string, any> | undefined => {
+    if (!value || typeof value !== 'string' || !value.trim()) return undefined
+    try {
+      return JSON.parse(value)
+    } catch {
+      throw new Error('详细设定必须是合法 JSON')
+    }
+  }
+
+  const buildCharacterSeed = (values: any, roleType?: string) => {
+    return {
+      name: values.name || values.character_name || '',
+      aliases: splitCommaList(values.aliases || values.character_aliases),
+      gender: values.gender || values.character_gender || undefined,
+      age: parseOptionalAge(values.age || values.character_age),
+      appearance: values.appearance || values.character_appearance || undefined,
+      personality: values.personality || values.character_personality || undefined,
+      role_type: roleType || values.role_type || '配角',
+      profile: typeof values.profile === 'string' ? parseProfile(values.profile) : values.profile,
+      character_design: values.character_design || values.notes || ''
+    }
+  }
+
+  const buildCharacterPayload = (values: any) => {
+    return {
+      name: values.name,
+      aliases: Array.isArray(values.aliases) ? values.aliases : splitCommaList(values.aliases),
+      gender: values.gender || undefined,
+      age: parseOptionalAge(values.age),
+      appearance: values.appearance || undefined,
+      personality: values.personality || undefined,
+      relationships: values.relationships || [],
+      notes: values.notes || undefined,
+      role_type: values.role_type || undefined,
+      profile: typeof values.profile === 'string' ? parseProfile(values.profile) : values.profile
+    }
+  }
+
+  const getNovelStoryInfo = async () => {
+    const response = await fetch(`/api/novels/${encodeURIComponent(novelId)}`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    })
+    if (!response.ok) return ''
+    const result = await response.json()
+    const novelInfo = result.data?.novel_info || result.data || result
+    const meta = novelInfo.meta || {}
+    return [
+      `小说名称：${novelInfo.title || '未命名'}`,
+      `小说类型：${meta.genre || novelInfo.genre || '未设定'}`,
+      `篇幅体量：${meta.target_length || meta.length || '未设定'}`,
+      `作品标签：${Array.isArray(meta.tags) ? meta.tags.join(', ') : (meta.tags || '未设定')}`,
+      `故事背景：${meta.description || meta.world_setting || novelInfo.background || '未设定'}`
+    ].join('\n')
+  }
+
+  const generateCharacterDesign = async (roleType: string, seed: any, storyInfo: string) => {
+    const response = await fetch('/api/ai/character/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ novel_id: novelId, role_type: roleType, seed, story_info: storyInfo })
+    })
+    const result = response.ok ? await response.json() : null
+    if (!response.ok || !result?.ok) {
+      throw new Error(getApiErrorMessage(result, `AI生成角色设计失败（${roleType}）`))
+    }
+    const profile = result.data?.profile || {}
+    if (profile.error) {
+      throw new Error(String(profile.error))
+    }
+    return profile
+  }
+
+  const createCharacterRecord = async (payload: any) => {
+    const response = await fetch(`/api/novels/${encodeURIComponent(novelId)}/characters`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify(payload)
+    })
+    const result = response.ok ? await response.json() : null
+    if (!response.ok || !result?.ok) {
+      throw new Error(getApiErrorMessage(result, '角色创建失败'))
+    }
+    return result.data?.character || payload
+  }
+
   const loadCharacters = async () => {
     if (!token || !novelId) return
-    
+
     setIsLoading(true)
     try {
       const response = await fetch(`/api/novels/${encodeURIComponent(novelId)}/characters`, {
         headers: { 'Authorization': `Bearer ${token}` }
       })
-      
+
       if (response.ok) {
         const data = await response.json()
         console.log('加载角色响应数据:', data)
@@ -98,51 +205,83 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
     loadCharacters()
   }, [novelId, token])
 
-  const filteredCharacters = characters.filter(character => 
-    character.name.toLowerCase().includes(searchText.toLowerCase()) ||
-    character.aliases.some(alias => alias.toLowerCase().includes(searchText.toLowerCase()))
-  )
+  // 过滤角色
+  const filteredCharacters = characters.filter(character => {
+    if (!searchText) return true
+    const searchLower = searchText.toLowerCase()
+    return (
+      character.name.toLowerCase().includes(searchLower) ||
+      character.role_type?.toLowerCase().includes(searchLower) ||
+      character.personality?.toLowerCase().includes(searchLower) ||
+      character.appearance?.toLowerCase().includes(searchLower) ||
+      character.aliases.some(alias => alias.toLowerCase().includes(searchLower))
+    )
+  })
+
+  // 按角色重要性排序
+  const sortedCharacters = filteredCharacters.sort((a, b) => {
+    const aIndex = roleTypeOrder.indexOf(a.role_type || '')
+    const bIndex = roleTypeOrder.indexOf(b.role_type || '')
+
+    // 如果都在排序列表中，按列表顺序排序
+    if (aIndex !== -1 && bIndex !== -1) {
+      return aIndex - bIndex
+    }
+
+    // 如果只有一个在列表中，在列表中的排在前面
+    if (aIndex !== -1) return -1
+    if (bIndex !== -1) return 1
+
+    // 如果都不在列表中，按创建时间排序
+    return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  })
 
   // 分页逻辑
-  const totalPages = Math.ceil(filteredCharacters.length / pageSize)
+  const totalPages = Math.ceil(sortedCharacters.length / pageSize)
   const startIndex = (currentPage - 1) * pageSize
   const endIndex = startIndex + pageSize
-  const currentCharacters = filteredCharacters.slice(startIndex, endIndex)
+  const currentCharacters = sortedCharacters.slice(startIndex, endIndex)
   const currentCharacter = currentCharacters[0] // 当前页的角色
 
   // 调试信息
   console.log('当前characters状态:', characters)
-  console.log('当前filteredCharacters状态:', filteredCharacters)
+  console.log('当前sortedCharacters状态:', sortedCharacters)
+  console.log('当前页角色:', currentCharacter)
   console.log('搜索文本:', searchText)
 
   const handleCreateCharacter = async (values: any) => {
     if (!token || !novelId) return
 
     try {
-      const response = await fetch(`/api/novels/${encodeURIComponent(novelId)}/characters`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          ...values,
-          aliases: values.aliases ? values.aliases.split(',').map((alias: string) => alias.trim()) : [],
-          relationships: values.relationships || []
-        })
+      setIsCreatingCharacter(true)
+      const roleType = values.role_type || '配角'
+      const seed = buildCharacterSeed(values, roleType)
+      const novelInfo = await getNovelStoryInfo()
+      const storyInfo = [novelInfo, values.character_design, values.notes].filter(Boolean).join('\n\n')
+      const aiResult = await generateCharacterDesign(roleType, seed, storyInfo)
+      const payload = buildCharacterPayload({
+        ...values,
+        name: values.name || aiResult.name || `新角色-${roleType}`,
+        gender: values.gender || aiResult.gender,
+        age: values.age || aiResult.age,
+        appearance: values.appearance || aiResult.appearance,
+        personality: values.personality || aiResult.personality,
+        role_type: aiResult.role_type || roleType,
+        profile: {
+          ...(aiResult.profile || {}),
+          ...(typeof values.profile === 'string' && values.profile.trim() ? parseProfile(values.profile) : {})
+        }
       })
-
-      if (response.ok) {
-          message.success('角色创建成功')
-          setIsCreateModalVisible(false)
-          createForm.resetFields()
-          loadCharacters()
-      } else {
-        message.error('角色创建失败')
-      }
+      await createCharacterRecord(payload)
+      message.success('角色设计已生成并创建')
+      setIsCreateModalVisible(false)
+      createForm.resetFields()
+      await loadCharacters()
     } catch (error) {
       console.error('创建角色失败:', error)
-      message.error('创建角色失败，请稍后重试')
+      message.error(error instanceof Error ? error.message : '创建角色失败，请稍后重试')
+    } finally {
+      setIsCreatingCharacter(false)
     }
   }
 
@@ -156,25 +295,22 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({
-          ...values,
-          aliases: values.aliases ? values.aliases.split(',').map((alias: string) => alias.trim()) : [],
-          relationships: values.relationships || []
-        })
+        body: JSON.stringify(buildCharacterPayload(values))
       })
 
-      if (response.ok) {
+      const result = response.ok ? await response.json() : null
+      if (response.ok && result?.ok) {
           message.success('角色更新成功')
           setIsEditModalVisible(false)
           setEditingCharacter(null)
           editForm.resetFields()
           loadCharacters()
       } else {
-        message.error('角色更新失败')
+        message.error(getApiErrorMessage(result, '角色更新失败'))
       }
     } catch (error) {
       console.error('更新角色失败:', error)
-      message.error('更新角色失败，请稍后重试')
+      message.error(error instanceof Error ? error.message : '更新角色失败，请稍后重试')
     }
   }
 
@@ -212,85 +348,74 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
   const handleAiGenerate = async () => {
     if (!token || !novelId) return
 
-                  try {
-                    const v = await aiForm.validateFields()
-                    const roles: string[] = v.role_types || []
-      if (!roles.length) { 
+    try {
+      const v = await aiForm.validateFields()
+      const roles: string[] = v.role_types || []
+      if (!roles.length) {
         message.warning('请先选择角色类型')
-        return 
+        return
       }
 
-                    setAiLoading(true)
+      setAiLoading(true)
       setAiResults([])
 
       // 构建种子信息
       const seed = {
         name: v.character_name || '',
-        aliases: v.character_aliases ? v.character_aliases.split(',').map((s: string) => s.trim()) : [],
+        aliases: splitCommaList(v.character_aliases),
         gender: v.character_gender || undefined,
-        age: v.character_age || undefined,
+        age: parseOptionalAge(v.character_age),
         appearance: v.character_appearance || undefined,
-        personality: v.character_personality || undefined
+        personality: v.character_personality || undefined,
+        character_design: v.character_design || ''
       }
-                    
-                    // 获取小说信息
-                      const novelRes = await fetch(`/api/novels/${encodeURIComponent(novelId)}`, {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                      })
-      const novelData = novelRes.ok ? await novelRes.json() : {}
-      const novelInfo = `小说名称：${novelData.title || '未命名'}\n小说类型：${novelData.genre || '未设定'}\n故事背景：${novelData.background || '未设定'}`
-      
-                    const fullStoryInfo = [novelInfo, v.story_info].filter(Boolean).join('\n\n')
-                    
-                    // 显示提示词内容
-                    const promptContent = `小说信息：\n${novelInfo}\n\n故事信息：\n${v.story_info || '无'}\n\n角色种子信息：\n${JSON.stringify(seed, null, 2)}\n\n角色类型：${roles.join(', ')}`
-                    setCurrentPrompt(promptContent)
-                    setShowPromptModal(true)
-                    
-                    let created = 0
-                    for (const rt of roles) {
-                      const resp = await fetch('/api/ai/character/generate', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                        body: JSON.stringify({ novel_id: novelId, role_type: rt, seed, story_info: fullStoryInfo })
-                      })
-                      const j = resp.ok ? await resp.json() : { ok: false }
-                      if (!j.ok) continue
-                      const aiResult = j.data?.profile || {}
-                      const payload = {
-                        name: seed.name || aiResult.name || `新角色-${rt}`,
-                        aliases: seed.aliases || [],
-                        gender: seed.gender || aiResult.gender,
-                        age: seed.age || aiResult.age,
-                        appearance: aiResult.appearance || seed.appearance,
-                        personality: aiResult.personality || seed.personality,
-                        relationships: [],
-                        notes: undefined,
-                        role_type: aiResult.role_type || rt,
-                        profile: aiResult.profile || undefined
-                      }
-                      const cRes = await fetch(`/api/novels/${encodeURIComponent(novelId)}/characters`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                        body: JSON.stringify(payload)
-                      })
-                      if (cRes.ok) created++
-                    }
-      
+
+      const novelInfo = await getNovelStoryInfo()
+      const fullStoryInfo = [novelInfo, v.story_info, v.character_design].filter(Boolean).join('\n\n')
+
+      // 显示提示词内容
+      const promptContent = `小说信息：\n${novelInfo}\n\n故事信息：\n${v.story_info || '无'}\n\n角色设计要求：\n${v.character_design || '无'}\n\n角色种子信息：\n${JSON.stringify(seed, null, 2)}\n\n角色类型：${roles.join(', ')}`
+      setCurrentPrompt(promptContent)
+
+      let created = 0
+      const failures: string[] = []
+      for (const rt of roles) {
+        try {
+          const aiResult = await generateCharacterDesign(rt, { ...seed, role_type: rt }, fullStoryInfo)
+          const payload = buildCharacterPayload({
+            name: seed.name || aiResult.name || `新角色-${rt}`,
+            aliases: seed.aliases,
+            gender: seed.gender || aiResult.gender,
+            age: seed.age || aiResult.age,
+            appearance: aiResult.appearance || seed.appearance,
+            personality: aiResult.personality || seed.personality,
+            relationships: [],
+            notes: undefined,
+            role_type: aiResult.role_type || rt,
+            profile: aiResult.profile || undefined
+          })
+          await createCharacterRecord(payload)
+          created++
+        } catch (error) {
+          failures.push(`${rt}: ${error instanceof Error ? error.message : '生成失败'}`)
+        }
+      }
+
       if (created > 0) {
         message.success(`成功生成 ${created} 个角色`)
-        console.log('AI生成成功，开始重新加载角色列表')
-                    await loadCharacters()
-        console.log('角色列表重新加载完成')
-      } else {
+        await loadCharacters()
+      }
+      if (failures.length > 0) {
+        message.warning(failures[0])
+      } else if (created === 0) {
         message.warning('没有成功生成任何角色')
       }
     } catch (error) {
       console.error('AI生成角色失败:', error)
-      message.error('AI生成角色失败，请稍后重试')
-                  } finally {
-                    setAiLoading(false)
-                  }
+      message.error(error instanceof Error ? error.message : 'AI生成角色失败，请稍后重试')
+    } finally {
+      setAiLoading(false)
+    }
   }
 
   return (
@@ -308,17 +433,17 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
               </Title>
               <p className="text-gray-600 ml-11">管理小说中的角色设定和关系</p>
             </div>
-            <Button 
-              type="primary" 
+            <Button
+              type="primary"
               icon={<PlusOutlined />}
               onClick={() => setIsCreateModalVisible(true)}
               size="large"
               className="shadow-lg hover:shadow-xl transition-all duration-300 bg-gradient-to-r from-blue-500 to-purple-600 border-0"
             >
-              创建角色
+              新增角色
             </Button>
           </div>
-          
+
           {/* 搜索和筛选区域 */}
           <div className="bg-white rounded-2xl shadow-lg p-6 mb-6 border border-gray-100">
             <div className="flex flex-wrap items-center gap-4">
@@ -336,8 +461,8 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
         </div>
 
         {/* 使用Tabs展示角色列表和关系图 */}
-        <Tabs 
-          defaultActiveKey="list" 
+        <Tabs
+          defaultActiveKey="list"
           size="large"
           className="bg-white rounded-2xl shadow-lg p-6"
           items={[
@@ -362,154 +487,187 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
                           <div>
                             <h3 className="text-xl font-semibold text-gray-800">角色列表</h3>
                             <p className="text-sm text-gray-600 mt-1">
-                              共 {filteredCharacters.length} 个角色
+                              共 {sortedCharacters.length} 个角色
                             </p>
                           </div>
                         </div>
                         <div className="flex items-center space-x-2">
                           <Tag color="blue" className="px-3 py-1">
-                            {filteredCharacters.filter(c => c.role_type === '男主角').length} 男主角
+                            {sortedCharacters.filter(c => c.role_type === '男主角').length} 男主角
                           </Tag>
                           <Tag color="pink" className="px-3 py-1">
-                            {filteredCharacters.filter(c => c.role_type === '女主角').length} 女主角
+                            {sortedCharacters.filter(c => c.role_type === '女主角').length} 女主角
                           </Tag>
                         </div>
                       </div>
                     </div>
 
-                    {/* 角色卡片列表 */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                      {filteredCharacters.map((character) => (
-                        <Card
-                          key={character.id}
-                          className="shadow-lg hover:shadow-xl transition-all duration-300 border border-gray-100 hover:border-blue-300"
-                          actions={[
-                            <Button
-                              key="edit"
-                              type="text"
-                              icon={<EditOutlined />}
-                              onClick={() => openEditModal(character)}
-                              className="text-green-600 hover:text-green-700"
-                            >
-                              编辑
-                            </Button>,
-                            <Popconfirm
-                              key="delete"
-                              title="确定要删除这个角色吗？"
-                              description="删除后无法恢复。"
-                              onConfirm={() => handleDeleteCharacter(character.id)}
-                              okText="确定"
-                              cancelText="取消"
-                            >
-                              <Button
-                                type="text"
-                                danger
-                                icon={<DeleteOutlined />}
-                                className="text-red-600 hover:text-red-700"
-                              >
-                                删除
-                              </Button>
-                            </Popconfirm>
-                          ]}
-                        >
-                          {/* 角色头部信息 */}
-                          <div className="flex items-start mb-4">
-                            <Avatar 
-                              size={60}
-                              icon={<UserOutlined />} 
-                              className="mr-4 bg-gradient-to-r from-blue-500 to-purple-600 shadow-md"
+                    {/* 分页 - 上方 */}
+                    {sortedCharacters.length > 0 && (
+                      <div className="flex justify-center mb-6">
+                        <Pagination
+                          current={currentPage}
+                          total={sortedCharacters.length}
+                          pageSize={pageSize}
+                          onChange={setCurrentPage}
+                          showSizeChanger={false}
+                          showQuickJumper={false}
+                          showTotal={(total, range) => `第 ${range[0]}-${range[1]} 条，共 ${total} 条`}
+                          className="bg-white px-6 py-3 rounded-lg shadow-sm"
+                        />
+                      </div>
+                    )}
+
+                    {/* 单角色详细展示 */}
+                    {currentCharacter ? (
+                      <div className="space-y-6">
+                        {/* 角色基本信息卡片 */}
+                        <Card className="shadow-lg border border-gray-200">
+                          <div className="flex items-start space-x-6">
+                            <Avatar
+                              size={80}
+                              icon={<UserOutlined />}
+                              className="bg-gradient-to-br from-blue-500 to-purple-600 text-white"
                             />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center space-x-2 mb-2">
-                                <h4 className="text-lg font-semibold text-gray-800">{character.name}</h4>
-                                {character.role_type && (
-                                  <Tag 
-                                    color={character.role_type === '男主角' ? 'blue' : character.role_type === '女主角' ? 'pink' : 'green'}
-                                    className="px-2 py-1 rounded-full text-xs"
-                                  >
-                                    {character.role_type}
-                                  </Tag>
+                            <div className="flex-1">
+                              <div className="flex items-center space-x-3 mb-3">
+                                <Title level={2} className="!mb-0 text-gray-800">
+                                  {currentCharacter.name}
+                                </Title>
+                                <Tag color={currentCharacter.role_type === '男主角' ? 'blue' : currentCharacter.role_type === '女主角' ? 'pink' : 'default'} className="px-3 py-1 text-base">
+                                  {currentCharacter.role_type || '未知'}
+                                </Tag>
+                                <Tag color={currentCharacter.gender === 'male' || currentCharacter.gender === '男' ? 'blue' : 'pink'} className="px-3 py-1 text-base">
+                                  {currentCharacter.gender === 'male' || currentCharacter.gender === '男' ? '男' : currentCharacter.gender === 'female' || currentCharacter.gender === '女' ? '女' : currentCharacter.gender || '未知'}
+                                </Tag>
+                                {currentCharacter.age && (
+                                  <Tag color="green" className="px-3 py-1 text-base">{currentCharacter.age}岁</Tag>
                                 )}
                               </div>
-                              <div className="flex items-center space-x-3 text-sm text-gray-600">
-                                {character.gender && (
-                                  <Tag color={(character.gender === 'male' || character.gender === '男') ? 'blue' : 'pink'} className="px-2 py-1 rounded-full">
-                                    {(character.gender === 'male' || character.gender === '男') ? '男' : '女'}
-                                  </Tag>
-                                )}
-                                {character.age && (
-                                  <span className="bg-gray-100 px-2 py-1 rounded-full text-xs">
-                                    {character.age}岁
-                                  </span>
-                                )}
-                              </div>
-                              {character.aliases.length > 0 && (
-                                <div className="text-xs text-gray-500 mt-1">
-                                  别名: {character.aliases.join(', ')}
+
+                              {/* 别名 */}
+                              {currentCharacter.aliases && currentCharacter.aliases.length > 0 && (
+                                <div className="mb-3">
+                                  <Text type="secondary" className="text-base">
+                                    别名：{currentCharacter.aliases.join('、')}
+                                  </Text>
                                 </div>
                               )}
+
+                              {/* 操作按钮 */}
+                              <div className="flex space-x-2">
+                                <Button
+                                  type="primary"
+                                  icon={<EditOutlined />}
+                                  onClick={() => openEditModal(currentCharacter)}
+                                  className="bg-green-600 hover:bg-green-700"
+                                >
+                                  编辑角色
+                                </Button>
+                                <Popconfirm
+                                  title="确定要删除这个角色吗？"
+                                  description="删除后无法恢复。"
+                                  onConfirm={() => handleDeleteCharacter(currentCharacter.id)}
+                                  okText="确定"
+                                  cancelText="取消"
+                                >
+                                  <Button
+                                    danger
+                                    icon={<DeleteOutlined />}
+                                  >
+                                    删除角色
+                                  </Button>
+                                </Popconfirm>
+                              </div>
                             </div>
                           </div>
+                        </Card>
 
-                          {/* 角色详细信息 */}
-                          <div className="space-y-3">
-                            {/* 身份职业 */}
-                            {character.profile?.['身份职业'] && (
-                              <div className="bg-blue-50 p-3 rounded-lg border-l-4 border-blue-400">
-                                <h5 className="text-sm font-medium text-blue-700 mb-1">身份职业</h5>
-                                <p className="text-sm text-gray-700">{character.profile['身份职业']}</p>
-                              </div>
-                            )}
-
-                            {/* 性格特点 */}
-                            {character.personality && (
-                              <div className="bg-green-50 p-3 rounded-lg border-l-4 border-green-400">
-                                <h5 className="text-sm font-medium text-green-700 mb-1">性格特点</h5>
-                                <p className="text-sm text-gray-700">{character.personality}</p>
-                              </div>
-                            )}
-
-                            {/* 外貌描述 */}
-                            {character.appearance && (
-                              <div className="bg-purple-50 p-3 rounded-lg border-l-4 border-purple-400">
-                                <h5 className="text-sm font-medium text-purple-700 mb-1">外貌描述</h5>
-                                <p className="text-sm text-gray-700">{character.appearance}</p>
-                              </div>
-                            )}
-
-                            {/* 社会阶层 */}
-                            {character.profile?.['社会阶层'] && (
-                              <div className="bg-gray-50 p-3 rounded-lg border-l-4 border-gray-400">
-                                <h5 className="text-sm font-medium text-gray-700 mb-1">社会阶层</h5>
-                                <p className="text-sm text-gray-700">{character.profile['社会阶层']}</p>
-                              </div>
-                            )}
-
-                            {/* 关系网络 */}
-                            {character.relationships.length > 0 && (
-                              <div className="bg-cyan-50 p-3 rounded-lg border-l-4 border-cyan-400">
-                                <h5 className="text-sm font-medium text-cyan-700 mb-2">关系网络</h5>
-                                <div className="flex flex-wrap gap-1">
-                                  {character.relationships.map((rel, index) => (
-                                    <Tag key={index} color="cyan" className="text-xs px-2 py-1">
-                                      {rel.relation}
-                                    </Tag>
-                                  ))}
+                        {/* 角色详细设定 */}
+                        {currentCharacter.profile && Object.keys(currentCharacter.profile).length > 0 && (
+                          <Card title="详细设定" className="shadow-lg border border-gray-200">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {Object.entries(currentCharacter.profile).map(([key, value]) => (
+                                <div key={key} className="bg-gray-50 p-4 rounded-lg">
+                                  <Text strong className="text-gray-700 text-base block mb-2">{key}：</Text>
+                                  <Text className="text-gray-800 leading-relaxed">{value}</Text>
                                 </div>
+                              ))}
+                            </div>
+                          </Card>
+                        )}
+
+                        {/* 外貌描述 */}
+                        {currentCharacter.appearance && (
+                          <Card title="外貌描述" className="shadow-lg border border-gray-200">
+                            <div className="bg-blue-50 p-4 rounded-lg">
+                              <Text className="text-gray-800 leading-relaxed text-base">{currentCharacter.appearance}</Text>
+                            </div>
+                          </Card>
+                        )}
+
+                        {/* 性格描述 */}
+                        {currentCharacter.personality && (
+                          <Card title="性格描述" className="shadow-lg border border-gray-200">
+                            <div className="bg-green-50 p-4 rounded-lg">
+                              <Text className="text-gray-800 leading-relaxed text-base">{currentCharacter.personality}</Text>
+                            </div>
+                          </Card>
+                        )}
+
+                        {/* 关系网络 */}
+                        {currentCharacter.relationships && currentCharacter.relationships.length > 0 && (
+                          <Card title="关系网络" className="shadow-lg border border-gray-200">
+                            <div className="bg-purple-50 p-4 rounded-lg">
+                              <div className="space-y-2">
+                                {currentCharacter.relationships.map((rel, index) => (
+                                  <div key={index} className="flex items-center space-x-2">
+                                    <Text className="text-gray-800 text-base">
+                                      <Text strong>{rel.target}</Text> - {rel.relation}
+                                    </Text>
+                                  </div>
+                                ))}
                               </div>
-                            )}
+                            </div>
+                          </Card>
+                        )}
+
+                        {/* 备注 */}
+                        {currentCharacter.notes && (
+                          <Card title="备注" className="shadow-lg border border-gray-200">
+                            <div className="bg-yellow-50 p-4 rounded-lg">
+                              <Text className="text-gray-800 leading-relaxed text-base">{currentCharacter.notes}</Text>
+                            </div>
+                          </Card>
+                        )}
+
+                        {/* 完整JSON数据 */}
+                        <Card title="完整JSON数据" className="shadow-lg border border-gray-200">
+                          <div className="bg-gray-900 p-4 rounded-lg overflow-auto">
+                            <pre className="text-green-400 text-sm">
+                              {JSON.stringify(currentCharacter, null, 2)}
+                            </pre>
                           </div>
                         </Card>
-                      ))}
-                    </div>
+                      </div>
+                    ) : (
+                      <Card className="shadow-lg border border-gray-200">
+                        <div className="text-center py-12">
+                          <UserOutlined className="text-6xl text-gray-300 mb-4" />
+                          <Title level={3} className="text-gray-500">暂无角色数据</Title>
+                          <Text className="text-gray-400">请先创建角色或调整搜索条件</Text>
+                        </div>
+                      </Card>
+                    )}
 
-                    {/* 分页 */}
-                    {filteredCharacters.length > 0 && (
+                    {/* 分页 - 下方 */}
+                    {sortedCharacters.length > 0 && (
                       <div className="flex justify-center mt-6">
                         <Pagination
-                          current={1}
-                          total={filteredCharacters.length}
-                          pageSize={6}
+                          current={currentPage}
+                          total={sortedCharacters.length}
+                          pageSize={pageSize}
+                          onChange={setCurrentPage}
                           showSizeChanger={false}
                           showQuickJumper={false}
                           showTotal={(total, range) => `第 ${range[0]}-${range[1]} 条，共 ${total} 条`}
@@ -520,7 +678,7 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
                   </div>
                   <div className="lg:col-span-1 space-y-4">
                     {/* AI生成角色卡片 */}
-                    <Card 
+                    <Card
                       title={
                         <div className="flex items-center">
                           <div className="w-8 h-8 bg-gradient-to-r from-green-500 to-blue-500 rounded-lg flex items-center justify-center mr-3">
@@ -532,13 +690,13 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
                       className="shadow-lg border border-gray-100"
                       extra={
                         <Space>
-                          <Button 
-                            type="primary" 
-                            loading={aiLoading} 
+                          <Button
+                            type="primary"
+                            loading={aiLoading}
                             className="bg-gradient-to-r from-green-500 to-blue-500 border-0 shadow-md hover:shadow-lg transition-all"
                             onClick={handleAiGenerate}
                           >
-                            补齐所选
+                            生成角色
                           </Button>
                         </Space>
                       }
@@ -571,9 +729,9 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
               </span>
             ),
             children: (
-              <CharacterRelationshipGraph 
-                characters={characters} 
-                loading={isLoading} 
+              <CharacterRelationshipGraph
+                characters={characters}
+                loading={isLoading}
               />
             )
           }
@@ -582,7 +740,7 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
 
       {/* 创建角色模态框 */}
       <Modal
-        title="创建新角色"
+        title="生成并创建新角色"
         open={isCreateModalVisible}
         onCancel={() => setIsCreateModalVisible(false)}
         footer={null}
@@ -636,6 +794,10 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
               </Select>
           </Form.Item>
 
+            <Form.Item name="character_design" label="角色设计要求（可选）">
+              <TextArea rows={3} placeholder="例如：反派但不脸谱化；前期是盟友，后期因利益分歧转向；需要和女主形成价值观冲突。" />
+          </Form.Item>
+
             <Form.Item name="profile" label="详细设定（JSON格式）">
               <TextArea rows={4} placeholder='{"身份职业": "修仙门派弟子", "家庭关系": "孤儿"}' />
           </Form.Item>
@@ -668,8 +830,8 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
 
             <Form.Item>
               <Space>
-              <Button type="primary" htmlType="submit">
-                创建角色
+              <Button type="primary" htmlType="submit" loading={isCreatingCharacter}>
+                生成并创建角色
               </Button>
                 <Button onClick={() => setIsCreateModalVisible(false)}>
                   取消
@@ -791,8 +953,8 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
         width={800}
       >
         <div style={{ maxHeight: '500px', overflow: 'auto' }}>
-          <pre style={{ 
-            whiteSpace: 'pre-wrap', 
+          <pre style={{
+            whiteSpace: 'pre-wrap',
               fontFamily: 'monospace',
             fontSize: '12px',
               lineHeight: '1.5',
@@ -807,4 +969,4 @@ export default function CharacterManager({ novelId }: CharacterManagerProps) {
       </div>
     </div>
   )
-} 
+}

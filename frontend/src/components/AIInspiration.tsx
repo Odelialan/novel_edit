@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Card, Form, Input, Select, Button, Space, message, Typography, Tag } from 'antd'
+import { Card, Form, Input, Select, Button, Space, Typography, Tag, App } from 'antd'
 import { BulbOutlined, SaveOutlined, PlusOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 import { useRouter } from 'next/navigation'
@@ -26,11 +26,117 @@ interface GeneratedInspiration {
 export default function AIInspiration() {
   const { token } = useAuthStore()
   const router = useRouter()
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const [result, setResult] = useState('')
   const [loading, setLoading] = useState(false)
   const [currentInspiration, setCurrentInspiration] = useState<GeneratedInspiration | null>(null)
+  const [inspirationLibrary, setInspirationLibrary] = useState<GeneratedInspiration[]>([])
+  const [showLibrary, setShowLibrary] = useState(false)
   const headers = useMemo(() => ({ 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }), [token])
+
+  // 灵感库管理函数
+  const loadInspirationLibrary = async () => {
+    try {
+      const response = await fetch('/api/inspiration-library/list', {
+        method: 'GET',
+        headers
+      })
+
+      if (response.ok) {
+        const result = await response.json()
+        if (result.ok) {
+          setInspirationLibrary(result.data.inspirations)
+        }
+      }
+    } catch (error) {
+      console.error('加载灵感库失败:', error)
+    }
+  }
+
+  const saveToLibrary = async (inspiration: GeneratedInspiration) => {
+    try {
+      const response = await fetch('/api/inspiration-library/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(inspiration)
+      })
+
+      if (response.ok) {
+        const result = await response.json()
+        if (result.ok) {
+          // 重新加载灵感库
+          await loadInspirationLibrary()
+          message.success('灵感已保存到灵感库！')
+        } else {
+          message.error('保存失败，请重试')
+        }
+      } else {
+        message.error('保存失败，请重试')
+      }
+    } catch (error) {
+      console.error('保存到灵感库失败:', error)
+      message.error('保存失败，请重试')
+    }
+  }
+
+  const removeFromLibrary = async (id: string) => {
+    try {
+      const response = await fetch(`/api/inspiration-library/${id}`, {
+        method: 'DELETE',
+        headers
+      })
+
+      if (response.ok) {
+        const result = await response.json()
+        if (result.ok) {
+          // 重新加载灵感库
+          await loadInspirationLibrary()
+          message.success('灵感已从库中删除！')
+        } else {
+          message.error('删除失败，请重试')
+        }
+      } else {
+        message.error('删除失败，请重试')
+      }
+    } catch (error) {
+      console.error('从灵感库删除失败:', error)
+      message.error('删除失败，请重试')
+    }
+  }
+
+  const selectFromLibrary = async (inspiration: GeneratedInspiration) => {
+    try {
+      // 从服务器获取完整的灵感内容
+      const response = await fetch(`/api/inspiration-library/${inspiration.id}`, {
+        method: 'GET',
+        headers
+      })
+
+      if (response.ok) {
+        const result = await response.json()
+        if (result.ok) {
+          const fullInspiration = result.data.inspiration
+          setCurrentInspiration(fullInspiration)
+          setResult(fullInspiration.summary)
+          setShowLibrary(false)
+          message.success('已选择灵感！')
+        } else {
+          message.error('获取灵感详情失败')
+        }
+      } else {
+        message.error('获取灵感详情失败')
+      }
+    } catch (error) {
+      console.error('选择灵感失败:', error)
+      message.error('选择灵感失败，请重试')
+    }
+  }
+
+  // 组件加载时加载灵感库
+  useEffect(() => {
+    loadInspirationLibrary()
+  }, [])
 
   const genreOptions = [
     { label: '古代言情', value: '古代言情' },
@@ -361,7 +467,7 @@ export default function AIInspiration() {
     try {
       const values = await form.validateFields()
       setLoading(true)
-      
+
       const response = await fetch('/api/ai/inspiration', {
         method: 'POST',
         headers,
@@ -370,7 +476,8 @@ export default function AIInspiration() {
           length: values.length,
           heroine_role: values.heroine_role || '',
           hero_role: values.hero_role || '',
-          tags: values.tags || []
+          tags: values.tags || [],
+          preference: values.preference || ''
         })
       })
 
@@ -378,7 +485,7 @@ export default function AIInspiration() {
       if (response.ok && result.ok) {
         const aiResponse = result.data?.result_text || ''
         setResult(aiResponse)
-        
+
         // 解析AI响应，提取关键信息
         const inspiration: GeneratedInspiration = {
           id: `insp_${Date.now()}`,
@@ -393,8 +500,13 @@ export default function AIInspiration() {
           world_building: extractWorldBuilding(aiResponse) || '基于AI生成内容',
           created_at: new Date().toISOString()
         }
-        
+
         setCurrentInspiration(inspiration)
+        console.log('灵感生成成功，设置currentInspiration:', inspiration)
+
+        // 自动保存到灵感库
+        saveToLibrary(inspiration)
+
         message.success('灵感生成成功！')
       } else {
         message.error(result.error?.msg || '生成失败')
@@ -410,108 +522,220 @@ export default function AIInspiration() {
   const extractTitle = (text: string): string => {
     const titleMatch = text.match(/标题[：:]\s*(.+)/)
     if (titleMatch) return titleMatch[1].trim()
-    
+
     const titleMatch2 = text.match(/《(.+?)》/)
     if (titleMatch2) return titleMatch2[1].trim()
-    
+
     return 'AI生成的故事'
   }
 
   // 辅助函数：从AI响应中提取概要
   const extractSummary = (text: string): string => {
-    const summaryMatch = text.match(/概要[：:]\s*(.+?)(?=\n|$)/)
-    if (summaryMatch) return summaryMatch[1].trim()
-    
-    // 如果没有找到概要标记，返回前200个字符
-    return text.length > 200 ? text.substring(0, 200) + '...' : text
+    // 尝试多种可能的概要标记
+    const patterns = [
+      /故事简介[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /简介[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /概要[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /内容简介[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /## 一、故事概要[\s\S]*?故事简介[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s
+    ]
+
+    for (const pattern of patterns) {
+      const match = text.match(pattern)
+      if (match) return match[1].trim()
+    }
+
+    // 如果没有找到概要标记，返回前500个字符
+    return text.length > 500 ? text.substring(0, 500) + '...' : text
   }
 
   // 辅助函数：从AI响应中提取剧情大纲
   const extractPlotOutline = (text: string): string => {
-    const plotMatch = text.match(/剧情大纲[：:]\s*(.+?)(?=\n|$)/)
-    if (plotMatch) return plotMatch[1].trim()
-    
-    const plotMatch2 = text.match(/大纲[：:]\s*(.+?)(?=\n|$)/)
-    if (plotMatch2) return plotMatch2[1].trim()
-    
-    return '基于AI生成内容'
+    // 尝试多种可能的大纲标记
+    const patterns = [
+      /(## 四、故事大纲[\s\S]*?)(?=## 五、|## 六、|## 七、|## 八、|$)/s,
+      /(故事大纲[\s\S]*?)(?=## 五、|## 六、|## 七、|## 八、|$)/s,
+      /故事大纲[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /剧情大纲[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /大纲[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /情节大纲[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /主线剧情[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s
+    ]
+
+    for (const pattern of patterns) {
+      const match = text.match(pattern)
+      if (match && match[1]) {
+        return match[1].trim()
+      }
+    }
+
+    // 如果没有找到大纲标记，尝试提取整个内容作为大纲
+    return text.length > 2000 ? text.substring(0, 2000) + '...' : text
   }
 
   // 辅助函数：从AI响应中提取世界观设定
   const extractWorldBuilding = (text: string): string => {
-    const worldMatch = text.match(/世界观[：:]\s*(.+?)(?=\n|$)/)
-    if (worldMatch) return worldMatch[1].trim()
-    
-    const worldMatch2 = text.match(/设定[：:]\s*(.+?)(?=\n|$)/)
-    if (worldMatch2) return worldMatch2[1].trim()
-    
-    return '基于AI生成内容'
+    // 尝试多种可能的世界观标记
+    const patterns = [
+      /(## 三、世界观设定[\s\S]*?)(?=## 四、|## 五、|## 六、|## 七、|## 八、|$)/s,
+      /(世界观设定[\s\S]*?)(?=## 四、|## 五、|## 六、|## 七、|## 八、|$)/s,
+      /世界观设定[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /世界观[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /设定[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /世界设定[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /背景设定[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s,
+      /时代背景[：:]\s*(.+?)(?=\n\n|\n[一二三四五六七八九十]|\n[0-9]|\n[#]|$)/s
+    ]
+
+    for (const pattern of patterns) {
+      const match = text.match(pattern)
+      if (match && match[1]) {
+        return match[1].trim()
+      }
+    }
+
+    // 如果没有找到世界观标记，返回空字符串，让用户手动填写
+    return ''
   }
 
   const createNovelFromInspiration = async () => {
-    if (!currentInspiration) {
+    console.log('创建小说按钮被点击，currentInspiration:', currentInspiration)
+    console.log('当前生成结果:', result)
+
+    // 如果没有currentInspiration但有生成结果，创建一个临时的inspiration对象
+    let inspiration = currentInspiration
+    if (!inspiration && result) {
+      const values = form.getFieldsValue()
+      inspiration = {
+        id: `insp_${Date.now()}`,
+        title: extractTitle(result) || 'AI生成的故事',
+        summary: extractSummary(result) || result,
+        genre: values.genre || '古代言情',
+        length: values.length || '20w-50w字长篇',
+        heroine_role: values.heroine_role || '',
+        hero_role: values.hero_role || '',
+        tags: values.tags || [],
+        plot_outline: extractPlotOutline(result) || '基于AI生成内容',
+        world_building: extractWorldBuilding(result) || '基于AI生成内容',
+        created_at: new Date().toISOString()
+      }
+      console.log('创建临时inspiration对象:', inspiration)
+    }
+
+    if (!inspiration) {
       message.error('请先生成灵感')
       return
     }
 
     try {
       setLoading(true)
-      
+
+      // 先获取下一个可用的小说编号
+      const nextNumberResponse = await fetch('/api/novels/next-number', {
+        method: 'GET',
+        headers
+      })
+
+      if (!nextNumberResponse.ok) {
+        throw new Error('获取下一个编号失败')
+      }
+
+      const nextNumberData = await nextNumberResponse.json()
+      if (!nextNumberData.ok || !nextNumberData.data?.slug) {
+        throw new Error(nextNumberData.error?.msg || '获取下一个编号失败')
+      }
+      const nextSlug = nextNumberData.data.slug
+
       // 创建小说
       const novelResponse = await fetch('/api/novels', {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          title: currentInspiration.title,
-          slug: currentInspiration.title.toLowerCase().replace(/[^a-z0-9]/g, '_'),
+          title: inspiration.title,
+          slug: nextSlug, // 使用顺序编号作为slug
           meta: {
-            genre: currentInspiration.genre,
-            themes: currentInspiration.tags,
-            summary: currentInspiration.summary,
-            inspiration_id: currentInspiration.id
+            genre: inspiration.genre,
+            themes: inspiration.tags,
+            summary: inspiration.summary,
+            inspiration_id: inspiration.id,
+            // 保存完整的AI生成内容到meta中
+            full_content: result,
+            heroine_role: inspiration.heroine_role,
+            hero_role: inspiration.hero_role,
+            length: inspiration.length,
+            plot_outline: inspiration.plot_outline,
+            world_building: inspiration.world_building
           }
         })
       })
 
       const novelResult = await novelResponse.json()
       if (novelResponse.ok && novelResult.ok) {
-        const novelId = novelResult.data?.novel_id || novelResult.data?.id
-        
+        const novelId = novelResult.data?.novel?.id || novelResult.data?.novel_id || novelResult.data?.id
+
         // 创建世界观设定文件
-        if (currentInspiration.world_building) {
-          await fetch('/api/sync/push', {
+        const worldContent = inspiration.world_building || inspiration.summary
+        if (worldContent) {
+          const worldResponse = await fetch('/api/sync/push', {
             method: 'POST',
             headers,
             body: JSON.stringify({
               novel_id: novelId,
               path: 'worldbuilding/世界观设定.md',
-              content: `# ${currentInspiration.title} - 世界观设定\n\n${currentInspiration.world_building}`,
+              content: `# ${inspiration.title} - 世界观设定\n\n${worldContent}`,
               timestamp: new Date().toISOString()
             })
           })
+
+          if (!worldResponse.ok) {
+            console.error('创建世界观设定文件失败:', await worldResponse.text())
+          }
         }
 
-        // 创建大纲文件
-        if (currentInspiration.plot_outline) {
-          await fetch('/api/sync/push', {
+        // 创建大纲文件 - 使用完整的AI生成内容
+        const outlineContent = result || inspiration.plot_outline || inspiration.summary
+        if (outlineContent) {
+          const outlineResponse = await fetch('/api/sync/push', {
             method: 'POST',
             headers,
             body: JSON.stringify({
               novel_id: novelId,
-              path: 'outlines/故事大纲.md',
-              content: `# ${currentInspiration.title} - 故事大纲\n\n${currentInspiration.plot_outline}`,
+              path: 'outlines/001_故事大纲.md',
+              content: outlineContent,
               timestamp: new Date().toISOString()
             })
           })
+
+          if (!outlineResponse.ok) {
+            console.error('创建大纲文件失败:', await outlineResponse.text())
+          }
+        }
+
+        // 创建灵感记录文件
+        const inspirationResponse = await fetch('/api/sync/push', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            novel_id: novelId,
+            path: 'ideas/AI灵感记录.md',
+            content: `# ${inspiration.title} - AI灵感记录\n\n## 生成参数\n- 故事类型：${inspiration.genre}\n- 篇幅体量：${inspiration.length}\n- 女主角角色：${inspiration.heroine_role || '（自动生成）'}\n- 男主角角色：${inspiration.hero_role || '（自动生成）'}\n- 标签：${inspiration.tags?.join('、') || '无'}\n\n## AI生成内容\n\n${result}\n\n## 生成时间\n${new Date().toLocaleString('zh-CN')}`,
+            timestamp: new Date().toISOString()
+          })
+        })
+
+        if (!inspirationResponse.ok) {
+          console.error('创建灵感记录文件失败:', await inspirationResponse.text())
         }
 
         message.success('小说创建成功！')
-        router.push(`/editor/${novelId}`)
+        // 刷新页面以显示新创建的小说
+        window.location.reload()
       } else {
         message.error(novelResult.error?.msg || '创建小说失败')
       }
     } catch (error) {
-      message.error('创建小说失败')
+      console.error('创建小说失败:', error)
+      message.error(error instanceof Error ? error.message : '创建小说失败')
     } finally {
       setLoading(false)
     }
@@ -543,8 +767,8 @@ export default function AIInspiration() {
         {/* 灵感生成表单 - 占据左侧2列 */}
         <div className="xl:col-span-2">
           <Card title={<span><BulbOutlined className="mr-2" />生成灵感</span>}>
-            <Form form={form} layout="vertical" initialValues={{ 
-              genre: '古代言情', 
+            <Form form={form} layout="vertical" initialValues={{
+              genre: '古代言情',
               length: '1w-5w字短篇',
               heroine_role: '（自动生成）',
               hero_role: '（自动生成）'
@@ -554,7 +778,7 @@ export default function AIInspiration() {
                 <Form.Item label="故事类型" name="genre" rules={[{ required: true, message: '请选择类型' }]}>
                   <Select options={genreOptions} placeholder="选择故事类型" />
                 </Form.Item>
-                
+
                 <Form.Item label="篇幅体量" name="length" rules={[{ required: true, message: '请选择篇幅' }]}>
                   <Select options={lengthOptions} placeholder="选择故事长度" />
                 </Form.Item>
@@ -563,17 +787,17 @@ export default function AIInspiration() {
               {/* 第二行：男女主角角色（可选） */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                 <Form.Item label="女主角角色（可选）" name="heroine_role">
-                  <Select 
-                    options={heroineRoleOptions} 
-                    placeholder="选择女主角角色（可选）" 
+                  <Select
+                    options={heroineRoleOptions}
+                    placeholder="选择女主角角色（可选）"
                     allowClear
                   />
                 </Form.Item>
 
                 <Form.Item label="男主角角色（可选）" name="hero_role">
-                  <Select 
-                    options={heroRoleOptions} 
-                    placeholder="选择男主角角色（可选）" 
+                  <Select
+                    options={heroRoleOptions}
+                    placeholder="选择男主角角色（可选）"
                     allowClear
                   />
                 </Form.Item>
@@ -601,7 +825,7 @@ export default function AIInspiration() {
                   <Input placeholder="输入小说ID（slug），用于保存灵感到其大纲" />
                 </Form.Item>
               </div>
-              
+
               {/* 按钮行 */}
               <div className="flex flex-wrap gap-3">
                 <Button type="primary" onClick={generate} loading={loading} icon={<BulbOutlined />} size="large">
@@ -610,17 +834,22 @@ export default function AIInspiration() {
                 <Button icon={<SaveOutlined />} onClick={saveToOutline} disabled={!result} size="large">
                   保存到大纲
                 </Button>
-                {currentInspiration && (
-                  <Button 
-                    type="primary" 
-                    icon={<PlusOutlined />}
-                    onClick={createNovelFromInspiration}
-                    loading={loading}
-                    size="large"
-                  >
-                    创建小说
-                  </Button>
-                )}
+                <Button
+                  onClick={() => setShowLibrary(!showLibrary)}
+                  size="large"
+                >
+                  {showLibrary ? '隐藏灵感库' : `查看灵感库 (${inspirationLibrary.length})`}
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={createNovelFromInspiration}
+                  loading={loading}
+                  // disabled={!currentInspiration}  // 临时移除禁用限制
+                  size="large"
+                >
+                  创建小说
+                </Button>
               </div>
             </Form>
           </Card>
@@ -640,36 +869,36 @@ export default function AIInspiration() {
                     ))}
                   </div>
                 </div>
-                
+
                 <div>
                   <Text strong>故事概要：</Text>
                   <Paragraph className="mt-2 text-sm" ellipsis={{ rows: 3 }}>
                     {currentInspiration.summary}
                   </Paragraph>
                 </div>
-                
+
                 <div>
                   <Text strong>篇幅体量：</Text>
                   <Paragraph className="mt-2 text-sm">{currentInspiration.length}</Paragraph>
                 </div>
-                
+
                 <div>
                   <Text strong>女主角身份：</Text>
                   <Paragraph className="mt-2 text-sm">{currentInspiration.heroine_role}</Paragraph>
                 </div>
-                
+
                 <div>
                   <Text strong>男主角身份：</Text>
                   <Paragraph className="mt-2 text-sm">{currentInspiration.hero_role}</Paragraph>
                 </div>
-                
+
                 <div>
                   <Text strong>剧情大纲：</Text>
                   <Paragraph className="mt-2 text-sm" ellipsis={{ rows: 2 }}>
                     {currentInspiration.plot_outline}
                   </Paragraph>
                 </div>
-                
+
                 <div>
                   <Text strong>世界观设定：</Text>
                   <Paragraph className="mt-2 text-sm" ellipsis={{ rows: 2 }}>
@@ -693,16 +922,111 @@ export default function AIInspiration() {
 
       {/* 生成结果显示 - 占据全宽 */}
       <Card title="生成结果">
-        <TextArea 
-          rows={8} 
-          value={result} 
-          readOnly 
-          placeholder="生成结果将显示在此" 
+        <TextArea
+          rows={8}
+          value={result}
+          readOnly
+          placeholder="生成结果将显示在此"
           className="text-sm"
         />
       </Card>
+
+      {/* 灵感库显示 */}
+      {showLibrary && (
+        <Card title={`灵感库 (${inspirationLibrary.length} 条)`} className="mt-6">
+          {inspirationLibrary.length === 0 ? (
+            <div className="text-center text-gray-500 py-8">
+              <BulbOutlined className="text-4xl mb-4 block" />
+              <Text>暂无保存的灵感</Text>
+              <br />
+              <Text>生成灵感后会自动保存到此处</Text>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {inspirationLibrary.map((inspiration) => (
+                <Card
+                  key={inspiration.id}
+                  size="small"
+                  title={inspiration.title}
+                  extra={
+                    <Space>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => selectFromLibrary(inspiration)}
+                      >
+                        选择
+                      </Button>
+                      <Button
+                        type="link"
+                        danger
+                        size="small"
+                        onClick={() => removeFromLibrary(inspiration.id)}
+                      >
+                        删除
+                      </Button>
+                    </Space>
+                  }
+                  className="h-fit"
+                >
+                  <div className="space-y-2">
+                    <div>
+                      <Text strong>类型：</Text>
+                      <Tag color="blue">{inspiration.genre}</Tag>
+                    </div>
+                    <div>
+                      <Text strong>篇幅：</Text>
+                      <Text>{inspiration.length}</Text>
+                    </div>
+                    {inspiration.heroine_role && (
+                      <div>
+                        <Text strong>女主：</Text>
+                        <Text>{inspiration.heroine_role}</Text>
+                      </div>
+                    )}
+                    {inspiration.hero_role && (
+                      <div>
+                        <Text strong>男主：</Text>
+                        <Text>{inspiration.hero_role}</Text>
+                      </div>
+                    )}
+                    {inspiration.tags && inspiration.tags.length > 0 && (
+                      <div>
+                        <Text strong>标签：</Text>
+                        <div className="mt-1">
+                          {inspiration.tags.slice(0, 3).map((tag, index) => (
+                            <Tag key={index} className="mb-1 text-xs">
+                              {tag}
+                            </Tag>
+                          ))}
+                          {inspiration.tags.length > 3 && (
+                            <Tag className="mb-1 text-xs">
+                              +{inspiration.tags.length - 3}
+                            </Tag>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <Text strong>摘要：</Text>
+                      <Paragraph
+                        ellipsis={{ rows: 3, expandable: false }}
+                        className="text-sm text-gray-600 mt-1"
+                      >
+                        {inspiration.summary}
+                      </Paragraph>
+                    </div>
+                    <div className="text-xs text-gray-400">
+                      {new Date(inspiration.created_at).toLocaleString('zh-CN')}
+                    </div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   )
 }
-
 

@@ -37,7 +37,7 @@ OUTLINE_PROMPTS = {
 主题思想：核心主题、思想内涵、价值观念
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}
@@ -87,7 +87,7 @@ OUTLINE_PROMPTS = {
 主题思想：核心主题、思想内涵、价值观念
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}
@@ -145,7 +145,7 @@ OUTLINE_PROMPTS = {
 地理背景：地理环境、地理特色、地理影响
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}
@@ -195,7 +195,7 @@ OUTLINE_PROMPTS = {
 场景细节：场景描述、场景元素、场景氛围
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}
@@ -245,7 +245,7 @@ OUTLINE_PROMPTS = {
 时间细节：时间描述、时间氛围、时间意义
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}
@@ -295,7 +295,7 @@ OUTLINE_PROMPTS = {
 历史影响：历史对故事的影响、历史对人物的影响、历史对情节的影响
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}
@@ -345,7 +345,7 @@ OUTLINE_PROMPTS = {
 力量影响：力量对故事的影响、力量对人物的影响、力量对情节的影响
 
 输入：
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 女主身份：{HEROINE_ROLE}

@@ -40,19 +40,19 @@ export default function AIPromptPolishSettings() {
     try {
       const values = await form.validateFields()
       const structured = { polish: { sentence: values.polish_sentence, paragraph: values.polish_paragraph } }
-      
+
       // 构建查询参数
       const params = new URLSearchParams({ scope })
       if (scope === 'novel' && novelId) {
         params.set('novel_id', novelId)
       }
-      
-      const res = await fetch(`/api/utils/prompts?${params.toString()}`, { 
-        method: 'POST', 
-        headers, 
+
+      const res = await fetch(`/api/utils/prompts?${params.toString()}`, {
+        method: 'POST',
+        headers,
         body: JSON.stringify(structured)
       })
-      
+
       if (res.ok) {
         const result = await res.json()
         if (result.ok) message.success('已保存')
@@ -76,7 +76,7 @@ export default function AIPromptPolishSettings() {
       }
     >
       <Form form={form} layout="vertical">
-        <Form.Item name="polish_sentence" label="句子润色">
+        <Form.Item name="polish_sentence" label="全文润色">
           <Input.TextArea autoSize={{ minRows: 12, maxRows: 60 }} />
         </Form.Item>
         <Form.Item name="polish_paragraph" label="段落润色">

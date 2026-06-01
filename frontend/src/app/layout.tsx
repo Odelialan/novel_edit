@@ -10,6 +10,11 @@ export const metadata = {
   description: '支持多设备同步和AI辅助的小说写作平台',
 }
 
+export const viewport = {
+  width: 'device-width',
+  initialScale: 1,
+}
+
 export default function RootLayout({
   children,
 }: {
@@ -34,4 +39,4 @@ export default function RootLayout({
       </body>
     </html>
   )
-} 
+}

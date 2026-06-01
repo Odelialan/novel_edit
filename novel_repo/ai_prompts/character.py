@@ -56,7 +56,7 @@ CHARACTER_PROMPTS = {
 
 输入：
 小说类型：{NOVEL_TYPE}
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 时代背景：{TIME_PERIOD}
@@ -164,7 +164,7 @@ CHARACTER_PROMPTS = {
 
 输入：
 小说类型：{NOVEL_TYPE}
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 时代背景：{TIME_PERIOD}
@@ -259,7 +259,7 @@ CHARACTER_PROMPTS = {
 
 输入：
 小说类型：{NOVEL_TYPE}
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 时代背景：{TIME_PERIOD}
@@ -267,7 +267,8 @@ CHARACTER_PROMPTS = {
 全部已生成大纲：{OUTLINE_CONTENT}
 全部章节概要：{CHAPTER_SUMMARY}
 已规定的角色设计：{CHARACTER_DESIGN}
-主要角色设定：{MAIN_CHARACTERS}
+女主设定：{HEROINE_ROLE}
+- 男主设定：{HERO_ROLE}
 
 请严格按照以下JSON格式输出，不要有任何其他文字：
 {
@@ -343,7 +344,7 @@ CHARACTER_PROMPTS = {
 
 输入：
 小说类型：{NOVEL_TYPE}
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 时代背景：{TIME_PERIOD}
@@ -351,7 +352,8 @@ CHARACTER_PROMPTS = {
 全部已生成大纲：{OUTLINE_CONTENT}
 全部章节概要：{CHAPTER_SUMMARY}
 已规定的角色设计：{CHARACTER_DESIGN}
-主要角色设定：{MAIN_CHARACTERS}
+女主设定：{HEROINE_ROLE}
+- 男主设定：{HERO_ROLE}
 
 请严格按照以下JSON格式输出，不要有任何其他文字：
 {
@@ -439,7 +441,7 @@ CHARACTER_PROMPTS = {
 
 输入：
 小说类型：{NOVEL_TYPE}
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 时代背景：{TIME_PERIOD}
@@ -447,7 +449,8 @@ CHARACTER_PROMPTS = {
 全部已生成大纲：{OUTLINE_CONTENT}
 全部章节概要：{CHAPTER_SUMMARY}
 已规定的角色设计：{CHARACTER_DESIGN}
-主要角色设定：{MAIN_CHARACTERS}
+女主设定：{HEROINE_ROLE}
+- 男主设定：{HERO_ROLE}
 
 请严格按照以下JSON格式输出，不要有任何其他文字：
 {
@@ -532,7 +535,7 @@ CHARACTER_PROMPTS = {
 
 输入：
 小说类型：{NOVEL_TYPE}
-故事类型：{GENRE}
+故事类型：{NOVEL_TYPE}
 篇幅体量：{LENGTH}
 作品标签：{TAGS}
 时代背景：{TIME_PERIOD}
@@ -540,7 +543,8 @@ CHARACTER_PROMPTS = {
 全部已生成大纲：{OUTLINE_CONTENT}
 全部章节概要：{CHAPTER_SUMMARY}
 已规定的角色设计：{CHARACTER_DESIGN}
-主要角色设定：{MAIN_CHARACTERS}
+女主设定：{HEROINE_ROLE}
+- 男主设定：{HERO_ROLE}
 
 请严格按照以下JSON格式输出，不要有任何其他文字：
 {

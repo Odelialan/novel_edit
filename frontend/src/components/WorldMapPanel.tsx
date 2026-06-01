@@ -74,7 +74,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
   const [searchText, setSearchText] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
-  
+
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -122,7 +122,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
           references: ['faction_2', 'concept_1']
         }
       ]
-      
+
       const mockFactions: Faction[] = [
         {
           id: '1',
@@ -168,7 +168,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
           category: '历史'
         }
       ]
-      
+
       setLocations(mockLocations)
       setFactions(mockFactions)
       setWorldEntries(mockEntries)
@@ -182,17 +182,17 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
   const drawMap = () => {
     const canvas = canvasRef.current
     if (!canvas) return
-    
+
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    
+
     // 清空画布
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    
+
     // 绘制背景
     ctx.fillStyle = '#f0f8ff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
-    
+
     // 绘制连接线
     ctx.strokeStyle = '#d9d9d9'
     ctx.lineWidth = 2
@@ -207,23 +207,23 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
         }
       })
     })
-    
+
     // 绘制地点
     locations.forEach(location => {
       const faction = factions.find(f => f.id === location.faction)
       const color = faction?.color || '#1677ff'
-      
+
       // 绘制地点图标
       ctx.fillStyle = color
       ctx.beginPath()
       ctx.arc(location.x, location.y, 8, 0, Math.PI * 2)
       ctx.fill()
-      
+
       // 绘制边框
       ctx.strokeStyle = '#fff'
       ctx.lineWidth = 2
       ctx.stroke()
-      
+
       // 绘制标签
       ctx.fillStyle = '#333'
       ctx.font = '12px sans-serif'
@@ -236,7 +236,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
     try {
       const values = await locationForm.validateFields()
       setLoading(true)
-      
+
       if (editingLocation) {
         // 更新现有地点
         const updated = { ...editingLocation, ...values }
@@ -255,7 +255,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
         setLocations(prev => [...prev, newLocation])
         message.success('地点创建成功')
       }
-      
+
       setIsLocationModalVisible(false)
       locationForm.resetFields()
       setEditingLocation(null)
@@ -270,7 +270,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
     try {
       const values = await factionForm.validateFields()
       setLoading(true)
-      
+
       if (editingFaction) {
         // 更新现有势力
         const updated = { ...editingFaction, ...values }
@@ -288,7 +288,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
         setFactions(prev => [...prev, newFaction])
         message.success('势力创建成功')
       }
-      
+
       setIsFactionModalVisible(false)
       factionForm.resetFields()
       setEditingFaction(null)
@@ -303,7 +303,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
     try {
       const values = await entryForm.validateFields()
       setLoading(true)
-      
+
       if (editingEntry) {
         // 更新现有条目
         const updated = { ...editingEntry, ...values, updated_at: new Date().toISOString() }
@@ -322,7 +322,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
         setWorldEntries(prev => [...prev, newEntry])
         message.success('条目创建成功')
       }
-      
+
       setIsEntryModalVisible(false)
       entryForm.resetFields()
       setEditingEntry(null)
@@ -440,7 +440,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
 
   // 过滤条目
   const filteredEntries = worldEntries.filter(entry => {
-    if (searchText && !entry.title.toLowerCase().includes(searchText.toLowerCase()) && 
+    if (searchText && !entry.title.toLowerCase().includes(searchText.toLowerCase()) &&
         !entry.content.toLowerCase().includes(searchText.toLowerCase())) {
       return false
     }
@@ -469,10 +469,10 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
             children: (
               <div className="space-y-4">
                 <div className="mb-4">
-                  <canvas 
-                    ref={canvasRef} 
-                    width={400} 
-                    height={300} 
+                  <canvas
+                    ref={canvasRef}
+                    width={400}
+                    height={300}
                     className="w-full border rounded cursor-pointer"
                     onClick={(e) => {
                       // 点击画布创建新地点
@@ -487,16 +487,16 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 </div>
 
                 <Space className="w-full mb-4">
-                  <Button 
-                    size="small" 
-                    icon={<PlusOutlined />} 
+                  <Button
+                    size="small"
+                    icon={<PlusOutlined />}
                     onClick={() => openLocationModal()}
                   >
                     添加地点
                   </Button>
-                  <Button 
-                    size="small" 
-                    icon={<PlusOutlined />} 
+                  <Button
+                    size="small"
+                    icon={<PlusOutlined />}
                     onClick={() => openFactionModal()}
                   >
                     添加势力
@@ -534,7 +534,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                               <div>{location.description}</div>
                               <div className="mt-1">
                                 {location.tags.map(tag => (
-                                  <Tag key={tag} size="small">{tag}</Tag>
+                                  <Tag key={tag}>{tag}</Tag>
                                 ))}
                               </div>
                             </div>
@@ -561,8 +561,8 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                         <List.Item.Meta
                           title={
                             <div className="flex items-center gap-2">
-                              <div 
-                                className="w-3 h-3 rounded-full" 
+                              <div
+                                className="w-3 h-3 rounded-full"
                                 style={{ backgroundColor: faction.color }}
                               />
                               {faction.name}
@@ -573,7 +573,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                               <div>{faction.description}</div>
                               <div className="mt-1">
                                 {faction.tags.map(tag => (
-                                  <Tag key={tag} size="small">{tag}</Tag>
+                                  <Tag key={tag}>{tag}</Tag>
                                 ))}
                               </div>
                             </div>
@@ -648,15 +648,15 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                         description={
                           <div>
                             <div className="text-gray-600 mb-2">
-                              {entry.content.length > 100 
-                                ? `${entry.content.substring(0, 100)}...` 
+                              {entry.content.length > 100
+                                ? `${entry.content.substring(0, 100)}...`
                                 : entry.content
                               }
                             </div>
                             <div className="flex items-center gap-2">
                               <TagOutlined className="text-gray-400" />
                               {entry.tags.map(tag => (
-                                <Tag key={tag} size="small">{tag}</Tag>
+                                <Tag key={tag}>{tag}</Tag>
                               ))}
                             </div>
                             <div className="text-xs text-gray-400 mt-1">
@@ -706,11 +706,11 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
               </Form.Item>
             </Col>
           </Row>
-          
+
           <Form.Item name="description" label="地点描述">
             <TextArea rows={3} placeholder="描述地点的特征、历史等" />
           </Form.Item>
-          
+
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item name="faction" label="所属势力">
@@ -731,7 +731,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
               </Form.Item>
             </Col>
           </Row>
-          
+
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item name="x" label="X坐标" rules={[{ required: true }]}>
@@ -765,11 +765,11 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
           <Form.Item name="name" label="势力名称" rules={[{ required: true }]}>
             <Input placeholder="输入势力名称" />
           </Form.Item>
-          
+
           <Form.Item name="color" label="势力颜色" rules={[{ required: true }]}>
             <Input type="color" />
           </Form.Item>
-          
+
           <Form.Item name="description" label="势力描述">
             <TextArea rows={3} placeholder="描述势力的性质、目标等" />
           </Form.Item>
@@ -814,7 +814,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
           <Form.Item name="category" label="分类" rules={[{ required: true }]}>
             <Input placeholder="输入分类名称" />
           </Form.Item>
-          
+
           <Form.Item name="content" label="条目内容" rules={[{ required: true }]}>
             <TextArea rows={6} placeholder="输入条目详细内容，支持Markdown格式" />
           </Form.Item>
@@ -845,17 +845,17 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 )}
               </div>
             </div>
-            
+
             <div>
               <Text strong>描述：</Text>
               <p className="mt-2">{selectedLocation.description}</p>
             </div>
-            
+
             <div>
               <Text strong>坐标：</Text>
               <p className="mt-2">({selectedLocation.x}, {selectedLocation.y})</p>
             </div>
-            
+
             <div>
               <Text strong>标签：</Text>
               <div className="mt-2">
@@ -864,7 +864,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 ))}
               </div>
             </div>
-            
+
             <div>
               <Text strong>连接地点：</Text>
               <div className="mt-2">
@@ -880,7 +880,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 )}
               </div>
             </div>
-            
+
             <div>
               <Text strong>创建时间：</Text>
               <p className="mt-2">
@@ -909,14 +909,14 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 <Tag color="blue">{selectedEntry.category}</Tag>
               </div>
             </div>
-            
+
             <div>
               <Text strong>内容：</Text>
               <div className="mt-2 p-3 bg-gray-50 rounded">
                 <pre className="whitespace-pre-wrap text-sm">{selectedEntry.content}</pre>
               </div>
             </div>
-            
+
             <div>
               <Text strong>标签：</Text>
               <div className="mt-2">
@@ -925,7 +925,7 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 ))}
               </div>
             </div>
-            
+
             <div>
               <Text strong>引用：</Text>
               <div className="mt-2">
@@ -940,9 +940,9 @@ export default function WorldMapPanel({ novelId }: WorldMapPanelProps) {
                 )}
               </div>
             </div>
-            
+
             <Divider />
-            
+
             <div className="text-xs text-gray-400">
               <div>创建时间：{new Date(selectedEntry.created_at).toLocaleString()}</div>
               <div>更新时间：{new Date(selectedEntry.updated_at).toLocaleString()}</div>

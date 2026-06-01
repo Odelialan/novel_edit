@@ -79,7 +79,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
 
   const loadNovelStats = async () => {
     if (!novelId) return
-    
+
     try {
       setLoading(true)
       const [statsRes, chaptersRes] = await Promise.all([
@@ -107,7 +107,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
 
     try {
       setLoading(true)
-      const res = await fetch(`/api/writing/novels/${encodeURIComponent(novelId)}/calendar-stats?days=30`, { headers })
+      const res = await fetch(`/api/writing/novels/${encodeURIComponent(novelId)}/calendar-stats?days=30&t=${Date.now()}`, { headers, cache: 'no-store' })
       if (res.ok) {
         const j = await res.json()
         if (j.ok) {
@@ -130,7 +130,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
 
   const handleSaveMeta = async (values: any) => {
     if (!novelId) return
-    
+
     try {
       setLoading(true)
       const res = await fetch(`/api/novels/${encodeURIComponent(novelId)}`, {
@@ -327,7 +327,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
               </div>
             </Col>
           </Row>
-          
+
           <div className="mt-4 text-center text-sm text-gray-500">
             <CalendarOutlined className="mr-1" />
             最后更新: {stats.last_updated}
@@ -342,16 +342,16 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
             <BookOutlined className="mr-2" />
             小说基本参数
           </Title>
-          <Button 
-            type="primary" 
-            icon={<EditOutlined />} 
+          <Button
+            type="primary"
+            icon={<EditOutlined />}
             onClick={startEditing}
             size="small"
           >
             编辑
           </Button>
         </div>
-        
+
         {!editingMeta ? (
           <div>
             {/* 基本参数 */}
@@ -395,8 +395,8 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                   <div className="text-sm text-gray-500 mt-1">
                     {stats?.novel_meta?.description ? (
                       <div className="text-xs leading-relaxed px-2">
-                        {stats.novel_meta.description.length > 20 
-                          ? `${stats.novel_meta.description.substring(0, 20)}...` 
+                        {stats.novel_meta.description.length > 20
+                          ? `${stats.novel_meta.description.substring(0, 20)}...`
                           : stats.novel_meta.description}
                       </div>
                     ) : '未设置'}
@@ -404,7 +404,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                 </div>
               </Col>
             </Row>
-            
+
             {/* 小说性质参数 */}
             <div className="border-t pt-4">
               <Title level={5} className="mb-3">小说性质</Title>
@@ -647,9 +647,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
               </Col>
               <Col span={6}>
                 <Form.Item name="tags" label="标签">
-                  <Select 
-                    mode="tags" 
-                    placeholder="选择或输入标签" 
+                  <Select
+                    mode="tags"
+                    placeholder="选择或输入标签"
                     allowClear
                     maxTagCount={5}
                   >
@@ -934,8 +934,8 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
               </Col>
               <Col span={6}>
                 <Form.Item name="description" label="简介">
-                  <TextArea 
-                    placeholder="请输入小说简介" 
+                  <TextArea
+                    placeholder="请输入小说简介"
                     rows={3}
                     maxLength={500}
                     showCount
@@ -943,16 +943,16 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                 </Form.Item>
               </Col>
             </Row>
-            
+
             {/* 小说性质编辑 */}
             <div className="border-t pt-4 mt-4">
               <Title level={5} className="mb-3">小说性质</Title>
               <Row gutter={[16, 16]}>
                                  <Col span={8}>
                    <Form.Item name="plot_points" label="关键情节点">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入关键情节点" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入关键情节点"
                        allowClear
                        maxTagCount={3}
                      >
@@ -971,9 +971,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="theme" label="主题">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入主题" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入主题"
                        allowClear
                        maxTagCount={3}
                      >
@@ -992,9 +992,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="world_setting" label="世界设定">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入世界设定" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入世界设定"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1013,9 +1013,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="time_period" label="时代背景">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入时代背景" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入时代背景"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1034,9 +1034,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="location" label="地点">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入地点" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入地点"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1055,9 +1055,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="social_context" label="社会背景">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入社会背景" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入社会背景"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1076,9 +1076,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="emotional_tone" label="情感基调">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入情感基调" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入情感基调"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1097,9 +1097,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="writing_style" label="写作风格">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入写作风格" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入写作风格"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1118,9 +1118,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="target_audience" label="目标读者">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入目标读者" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入目标读者"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1139,9 +1139,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                  </Col>
                  <Col span={8}>
                    <Form.Item name="reader_expectation" label="读者期待">
-                     <Select 
-                       mode="tags" 
-                       placeholder="选择或输入读者期待" 
+                     <Select
+                       mode="tags"
+                       placeholder="选择或输入读者期待"
                        allowClear
                        maxTagCount={3}
                      >
@@ -1202,7 +1202,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                 </Col>
               </Row>
             </div>
-            
+
             <div className="flex justify-end gap-2 mt-4">
               <Button onClick={() => setEditingMeta(false)}>取消</Button>
               <Button type="primary" htmlType="submit" loading={loading} icon={<SaveOutlined />}>
@@ -1261,19 +1261,19 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
             if (info.type === 'date') {
               const dateStr = date.format('YYYY-MM-DD')
               const stats = calendarStats.find(stat => stat.date === dateStr)
-              
+
               if (!stats || stats.word_count === 0) return null
 
               return (
                 <div className="flex flex-col items-center gap-1">
-                  <Badge 
-                    count={stats.word_count > 99 ? '99+' : stats.word_count} 
+                  <Badge
+                    count={stats.word_count.toLocaleString()}
                     style={{ backgroundColor: '#52c41a' }}
                     title={`${stats.word_count} 字`}
                   />
                   {stats.chapter_count > 0 && (
-                    <Badge 
-                      count={stats.chapter_count} 
+                    <Badge
+                      count={stats.chapter_count}
                       style={{ backgroundColor: '#1677ff' }}
                       title={`${stats.chapter_count} 章节更新`}
                     />
@@ -1285,9 +1285,9 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
               const monthStr = date.format('YYYY-MM')
               const monthData = calendarStats.filter(stat => stat.date.startsWith(monthStr))
               const totalWords = monthData.reduce((sum: number, stat: CalendarStats) => sum + stat.word_count, 0)
-              
+
               if (totalWords === 0) return null
-              
+
               return (
                 <div className="text-center">
                   <div className="text-xs text-gray-500">{totalWords} 字</div>
@@ -1297,37 +1297,37 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
             return info.originNode
           }}
         />
-        
+
         {/* 月度写作统计 */}
         <div className="mt-4 p-3 border rounded bg-green-50">
           <Title level={5} className="text-green-700">本月写作统计</Title>
           <Row gutter={16}>
             <Col span={6}>
-              <Statistic 
-                title="总字数" 
-                value={calendarStats.reduce((sum: number, stat: CalendarStats) => sum + stat.word_count, 0)} 
+              <Statistic
+                title="总字数"
+                value={calendarStats.reduce((sum: number, stat: CalendarStats) => sum + stat.word_count, 0)}
                 suffix="字"
                 valueStyle={{ fontSize: '16px' }}
               />
             </Col>
             <Col span={6}>
-              <Statistic 
-                title="章节更新" 
+              <Statistic
+                title="章节更新"
                 value={calendarStats.reduce((sum: number, stat: CalendarStats) => sum + stat.chapter_count, 0)}
                 valueStyle={{ fontSize: '16px' }}
               />
             </Col>
             <Col span={6}>
-              <Statistic 
-                title="写作天数" 
+              <Statistic
+                title="写作天数"
                 value={calendarStats.filter((stat: CalendarStats) => stat.word_count > 0).length}
                 suffix={`/ ${calendarStats.length}`}
                 valueStyle={{ fontSize: '16px' }}
               />
             </Col>
             <Col span={6}>
-              <Statistic 
-                title="日均字数" 
+              <Statistic
+                title="日均字数"
                 value={Math.round(calendarStats.reduce((sum: number, stat: CalendarStats) => sum + stat.word_count, 0) / Math.max(calendarStats.filter((stat: CalendarStats) => stat.word_count > 0).length, 1))}
                 suffix="字"
                 valueStyle={{ fontSize: '16px' }}

@@ -5,50 +5,69 @@ from typing import Optional
 
 load_dotenv()
 
+DEFAULT_ALLOWED_ORIGINS = [
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:3001",
+]
+
+
+def parse_csv_env(name: str, default: list[str]) -> list[str]:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 class Settings:
     # 基础配置
     APP_NAME = "Novel Writing Platform"
-    VERSION = "1.0.0"
+    VERSION = "3.0.0"
     DEBUG = os.getenv("DEBUG", "False").lower() == "true"
-    
+
     # 服务器配置
     HOST = os.getenv("HOST", "0.0.0.0")
     PORT = int(os.getenv("PORT", "8000"))
-    
+
     # 安全配置
-    SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-change-in-production")
+    SECRET_KEY = os.getenv("SECRET_KEY", "")
+    ADMIN_SETUP_TOKEN = os.getenv("ADMIN_SETUP_TOKEN", "")
     ALGORITHM = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
-    
+
     # 文件存储配置（默认定位到项目根下的 novel_repo）
-    NOVEL_REPO_PATH = os.getenv("NOVEL_REPO_PATH", "../novel_repo")
+    # 获取项目根目录的绝对路径
+    PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    NOVEL_REPO_PATH = os.getenv("NOVEL_REPO_PATH", os.path.join(PROJECT_ROOT, "novel_repo"))
     SECRETS_PATH = os.getenv("SECRETS_PATH", "./secrets")
     LOGS_PATH = os.getenv("LOGS_PATH", "./logs")
     MAX_VERSIONS = int(os.getenv("MAX_VERSIONS", "100"))
-    
+
     # AI 配置
     AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")  # openai|gemini
     OPENAI_API_KEY: Optional[str] = os.getenv("OPENAI_API_KEY")
     OPENAI_BASE_URL: Optional[str] = os.getenv("OPENAI_BASE_URL")
-    GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY", "AIzaSyCInbV8U7tLhPr-PU1SCtJ8c0vjv7gtlpQ")
+    GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY")
     GEMINI_BASE_URL: Optional[str] = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
-    
-    # ngrok 配置
-    NGROK_AUTHTOKEN: Optional[str] = os.getenv("NGROK_AUTHTOKEN", "31rO5I3GTPQ0afK5dhTYG5Fiedl_5CSrB7fV6ganx8BfwzvaR")
-    TUNNEL_TYPE = os.getenv("TUNNEL_TYPE", "none")  # none|ngrok|tailscale
-    
+
+
     # 数据库配置
     DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./novel_platform.db")
-    
+
     # CORS配置
-    ALLOWED_ORIGINS = [
-        "http://localhost:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:3001",
-    ]
-    
+    ALLOWED_ORIGINS = parse_csv_env("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS)
+
     def __init__(self):
+        default_secret = "your-secret-key-change-in-production"
+        if not self.SECRET_KEY:
+            if self.DEBUG:
+                self.SECRET_KEY = "dev-secret-key-change-before-deploy"
+            else:
+                raise RuntimeError("SECRET_KEY must be set when DEBUG=false")
+        elif self.SECRET_KEY == default_secret and not self.DEBUG:
+            raise RuntimeError("SECRET_KEY must not use the example value when DEBUG=false")
+
         # 确保必要目录存在
         for path in [self.NOVEL_REPO_PATH, self.SECRETS_PATH, self.LOGS_PATH]:
             os.makedirs(path, exist_ok=True)
@@ -76,4 +95,4 @@ class Settings:
         if (self.AI_PROVIDER is None or self.AI_PROVIDER == "mock") and self.GEMINI_API_KEY:
             self.AI_PROVIDER = "gemini"
 
-settings = Settings() 
+settings = Settings()

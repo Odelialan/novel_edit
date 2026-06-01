@@ -1,19 +1,19 @@
 'use client'
 
-import { useState } from 'react'
-import { Layout, Menu, Button, Typography, Space, Avatar, Dropdown, App } from 'antd'
-import { 
-  BookOutlined, 
-  UserOutlined, 
-  SettingOutlined, 
+import { useState, useRef } from 'react'
+import { Layout, Menu, Button, Typography, Space, Avatar, Dropdown, App, InputNumber, Drawer } from 'antd'
+import {
+  BookOutlined,
+  UserOutlined,
+  SettingOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  CloudServerOutlined,
   RobotOutlined,
   TrophyOutlined,
   ToolOutlined,
-  DeleteOutlined
+  DeleteOutlined,
+  ApiOutlined
 } from '@ant-design/icons'
 import NovelList from './NovelList'
 import ChapterEditor from './ChapterEditor'
@@ -22,7 +22,6 @@ import TimelinePanel from './TimelinePanel'
 import WorldMapPanel from './WorldMapPanel'
 import PowerSystemPanel from './PowerSystemPanel'
 import AIWorldPanel from './AIWorldPanel'
-import TunnelManager from './TunnelManager'
 import AIPromptManager from './AIPromptManager'
 import AIPromptExpandSettings from './ai-prompts/AIPromptExpandSettings'
 import AIPromptPolishSettings from './ai-prompts/AIPromptPolishSettings'
@@ -37,8 +36,9 @@ import NovelDashboard from './NovelDashboard'
 import { useAuthStore } from '@/store/authStore'
 import AIPromptOverview from './ai-prompts/AIPromptOverview'
 import AIPromptOutlineWriting from './ai-prompts/AIPromptOutlineWriting'
+import APIKeySettings from './APIKeySettings'
 
-const { Header, Sider, Content } = Layout
+const { Header, Content } = Layout
 const { Title } = Typography
 
 interface Novel {
@@ -52,10 +52,39 @@ interface Novel {
 export default function MainApp() {
   const { message } = App.useApp()
   const [collapsed, setCollapsed] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [navWidth, setNavWidth] = useState(280)
+  const [cacheRetentionDays, setCacheRetentionDays] = useState(15)
+  const [isClearingCache, setIsClearingCache] = useState(false)
+  const [cleanupSummary, setCleanupSummary] = useState<{
+    novels: number
+    deletedFiles: number
+    freedBytes: number
+    deletedVersions: number
+    prunedBackupVersions: number
+  } | null>(null)
+  const navWidthRef = useRef(280)
+
+  const startNavResize = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startWidth = navWidthRef.current
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(180, Math.min(480, startWidth + ev.clientX - startX))
+      navWidthRef.current = next
+      setNavWidth(next)
+    }
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [currentView, setCurrentView] = useState<
-    'novels' | 'editor' | 'characters' | 'outlines' | 'timeline' | 'world' | 'power' | 'ai-world' | 'tunnel' | 'writing-tracker' | 'dashboard' |
-    'prompts' | 'inspiration' | 'system-maintenance' |
+    'novels' | 'editor' | 'characters' | 'outlines' | 'timeline' | 'world' | 'power' | 'ai-world' | 'writing-tracker' | 'dashboard' |
+    'prompts' | 'inspiration' | 'system-maintenance' | 'api-keys' |
     'prompts-expand' | 'prompts-polish' | 'prompts-summary' | 'prompts-world' | 'prompts-character' | 'prompts-overview' |
     'prompts-outline-writing' | 'prompts-outline'
   >('novels')
@@ -76,56 +105,82 @@ export default function MainApp() {
     message.success('已退出登录')
   }
 
+  const formatBytes = (bytes: number) => {
+    if (!bytes) return '0 B'
+    const units = ['B', 'KB', 'MB', 'GB', 'TB']
+    const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+    return `${(bytes / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 2)} ${units[index]}`
+  }
+
   const handleClearAllCache = async () => {
+    if (isClearingCache) return
+    let hideLoading: (() => void) | undefined
     try {
-      // 使用 message.loading 的返回值来关闭加载消息
-      const hideLoading = message.loading('正在清理所有缓存...', 0)
-      
+      setIsClearingCache(true)
+      hideLoading = message.loading(`正在清理 ${cacheRetentionDays} 天前的版本缓存...`, 0)
+
       // 获取所有小说ID
       const novelsResponse = await fetch('/api/novels', {
         headers: {
           'Authorization': `Bearer ${token}`
         }
       })
-      
+
       if (novelsResponse.ok) {
         const novelsData = await novelsResponse.json()
         if (novelsData.ok && novelsData.data && novelsData.data.novels) {
           const novels = novelsData.data.novels
           let cleanedCount = 0
-          
+          let deletedFiles = 0
+          let freedBytes = 0
+          let deletedVersions = 0
+          let prunedBackupVersions = 0
+
           for (const novel of novels) {
             try {
-              const clearResponse = await fetch(`/api/sync/clear-cache?novel_id=${encodeURIComponent(novel.id)}`, {
+              const clearResponse = await fetch(`/api/sync/clear-cache?novel_id=${encodeURIComponent(novel.id)}&older_than_days=${cacheRetentionDays}`, {
                 method: 'POST',
                 headers: {
                   'Authorization': `Bearer ${token}`,
                   'Content-Type': 'application/json'
                 }
               })
-              
+
               if (clearResponse.ok) {
-                cleanedCount++
+                const clearData = await clearResponse.json()
+                if (clearData.ok) {
+                  cleanedCount++
+                  deletedFiles += clearData.data?.deleted_files || 0
+                  freedBytes += clearData.data?.freed_bytes || 0
+                  deletedVersions += clearData.data?.version_result?.deleted_versions || 0
+                  prunedBackupVersions += clearData.data?.version_result?.pruned_backup_versions || 0
+                }
               }
             } catch (e) {
               console.error(`清理小说 ${novel.id} 缓存失败:`, e)
             }
           }
-          
-          // 关闭加载消息
-          hideLoading()
-          message.success(`缓存清理完成！已清理 ${cleanedCount} 个小说的缓存`)
+
+          setCleanupSummary({
+            novels: cleanedCount,
+            deletedFiles,
+            freedBytes,
+            deletedVersions,
+            prunedBackupVersions,
+          })
+          message.success(`缓存清理完成：${deletedFiles} 个文件，释放 ${formatBytes(freedBytes)}`)
         } else {
-          hideLoading()
           message.error('获取小说列表失败')
         }
       } else {
-        hideLoading()
         message.error('获取小说列表失败')
       }
     } catch (e) {
       console.error('清理缓存失败:', e)
       message.error('清理缓存失败')
+    } finally {
+      hideLoading?.()
+      setIsClearingCache(false)
     }
   }
 
@@ -150,6 +205,8 @@ export default function MainApp() {
       onClick: handleLogout
     }
   ]
+
+  const fixedWorkspaceViews = ['editor', 'outlines'].includes(currentView)
 
   const renderContent = () => {
     switch (currentView) {
@@ -246,10 +303,10 @@ export default function MainApp() {
             <GlobalWritingTracker />
           </div>
         )
-      case 'tunnel':
+      case 'api-keys':
         return (
-          <div className="max-w-3xl mx-auto">
-            <TunnelManager />
+          <div className="max-w-6xl mx-auto">
+            <APIKeySettings />
           </div>
         )
       case 'prompts':
@@ -286,7 +343,7 @@ export default function MainApp() {
                 <ToolOutlined className="mr-2" />
                 系统维护
               </Title>
-              
+
               <div className="space-y-6">
                 <div className="border rounded-lg p-4">
                   <Title level={4} className="mb-4">
@@ -296,20 +353,44 @@ export default function MainApp() {
                   <p className="text-gray-600 mb-4">
                     清理系统缓存可以解决文件同步问题，释放存储空间，提高系统性能。
                   </p>
-                  <Button 
-                    type="primary" 
-                    danger 
-                    icon={<DeleteOutlined />}
-                    onClick={handleClearAllCache}
-                    size="large"
-                  >
-                    清理所有小说缓存
-                  </Button>
+                  <Space align="center" wrap>
+                    <span className="text-sm">清理早于</span>
+                    <InputNumber
+                      min={0}
+                      max={3650}
+                      value={cacheRetentionDays}
+                      onChange={(value) => {
+                        if (typeof value === 'number') setCacheRetentionDays(value)
+                      }}
+                      addonAfter="天"
+                      style={{ width: 120 }}
+                    />
+                    <span className="text-sm">的过往版本文件</span>
+                    <Button
+                      type="primary"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={handleClearAllCache}
+                      loading={isClearingCache}
+                      size="large"
+                    >
+                      清理缓存
+                    </Button>
+                  </Space>
                   <div className="mt-2 text-sm text-gray-500">
-                    将清理所有小说的 deleted、.versions、.cache、temp、tmp 等缓存目录
+                    0 天表示清理所有已生成的版本与缓存文件
                   </div>
+                  {cleanupSummary && (
+                    <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                      <div>小说数量：{cleanupSummary.novels}</div>
+                      <div>删除文件：{cleanupSummary.deletedFiles}</div>
+                      <div>版本快照：{cleanupSummary.deletedVersions}</div>
+                      <div>备份条目：{cleanupSummary.prunedBackupVersions}</div>
+                      <div className="col-span-2">释放空间：{formatBytes(cleanupSummary.freedBytes)}</div>
+                    </div>
+                  )}
                 </div>
-                
+
                 <div className="border rounded-lg p-4">
                   <Title level={4} className="mb-4">
                     <ToolOutlined className="mr-2 text-blue-500" />
@@ -362,11 +443,11 @@ export default function MainApp() {
       icon: <ToolOutlined />,
       label: '系统维护',
       children: [
-        { 
-          key: 'clear-cache', 
+        {
+          key: 'clear-cache',
           icon: <DeleteOutlined />,
-          label: '清理所有缓存', 
-          onClick: handleClearAllCache 
+          label: '缓存清理',
+          onClick: () => setCurrentView('system-maintenance')
         }
       ]
     },
@@ -377,16 +458,11 @@ export default function MainApp() {
       onClick: () => setCurrentView('writing-tracker')
     },
     {
-      key: 'tunnel',
-      icon: <CloudServerOutlined />,
-      label: '内网穿透',
-      onClick: () => setCurrentView('tunnel')
-    },
-    {
       key: 'prompts',
       icon: <RobotOutlined />,
       label: 'AI 提示词',
       children: [
+        { key: 'api-keys', icon: <ApiOutlined />, label: 'API-key', onClick: () => setCurrentView('api-keys') },
         { key: 'prompts-expand', label: '扩写', onClick: () => setCurrentView('prompts-expand') },
         { key: 'prompts-polish', label: '润色', onClick: () => setCurrentView('prompts-polish') },
         { key: 'prompts-summary', label: '章节概要', onClick: () => setCurrentView('prompts-summary') },
@@ -438,42 +514,92 @@ export default function MainApp() {
   ]
 
   return (
-    <Layout className="h-screen">
-      <Sider 
-        trigger={null} 
-        collapsible 
-        collapsed={collapsed}
-        className="bg-white border-r"
-        width={280}
+    <Layout className="h-screen" style={{ flexDirection: 'row' }}>
+      <div
+        className="hidden md:block"
+        style={{
+          width: collapsed ? 80 : navWidth,
+          minWidth: collapsed ? 80 : navWidth,
+          flexShrink: 0,
+          position: 'relative',
+          height: '100%',
+          overflow: 'hidden',
+          background: 'white',
+          borderRight: '1px solid #f0f0f0',
+        }}
       >
         <div className="p-4 border-b">
           <Title level={4} className="!mb-0 text-center">
             {collapsed ? 'NE' : 'Novel Edit'}
           </Title>
         </div>
-        
+
+        <Menu
+          mode="inline"
+          inlineCollapsed={collapsed}
+          selectedKeys={[currentView]}
+          items={menuItems}
+          className="border-0"
+        />
+        {!collapsed && (
+          <div
+            style={{
+              position: 'absolute',
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: 4,
+              cursor: 'col-resize',
+              zIndex: 10,
+            }}
+            onMouseDown={startNavResize}
+            onMouseEnter={e => (e.currentTarget.style.background = '#bfdbfe')}
+            onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+          />
+        )}
+      </div>
+
+      <Drawer
+        title="Novel Edit"
+        placement="left"
+        width={300}
+        open={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        styles={{ body: { padding: 0 } }}
+      >
         <Menu
           mode="inline"
           selectedKeys={[currentView]}
           items={menuItems}
           className="border-0"
+          onClick={({ key }) => {
+            if (!['system-maintenance', 'prompts', 'outlines'].includes(String(key))) {
+              setMobileNavOpen(false)
+            }
+          }}
         />
-      </Sider>
+      </Drawer>
 
-      <Layout>
-        <Header className="bg-white border-b px-4 flex items-center justify-between">
-          <div className="flex items-center">
+      <Layout style={{ flex: 1, minWidth: 0, height: '100%', overflow: 'hidden' }}>
+        <Header className="bg-white border-b px-2 md:px-4 flex items-center justify-between mobile-app-header">
+          <div className="flex min-w-0 items-center">
+            <Button
+              type="text"
+              icon={<MenuUnfoldOutlined />}
+              onClick={() => setMobileNavOpen(true)}
+              className="mr-2 md:hidden"
+            />
             <Button
               type="text"
               icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
               onClick={() => setCollapsed(!collapsed)}
-              className="mr-4"
+              className="mr-4 hidden md:inline-flex"
             />
-            
+
             {selectedNovel && (
-              <div className="flex items-center">
+              <div className="flex min-w-0 items-center">
                 <BookOutlined className="mr-2 text-blue-600" />
-                <Title level={4} className="!mb-0">
+                <Title level={4} className="!mb-0 truncate mobile-app-title">
                   {selectedNovel.title}
                 </Title>
               </div>
@@ -488,18 +614,19 @@ export default function MainApp() {
             >
               <Button type="text" className="flex items-center">
                 <Avatar icon={<UserOutlined />} className="mr-2" />
-                {user?.email || '用户'}
+                <span className="hidden sm:inline">{user?.email || '用户'}</span>
               </Button>
             </Dropdown>
           </Space>
         </Header>
 
-        <Content className="p-6 bg-gray-50 overflow-auto" style={{ 
-          flex: 1
+        <Content className={`p-3 md:p-6 bg-gray-50 ${fixedWorkspaceViews ? 'overflow-hidden' : 'overflow-auto'}`} style={{
+          flex: 1,
+          minHeight: 0
         }}>
           {renderContent()}
         </Content>
       </Layout>
     </Layout>
   )
-} 
+}

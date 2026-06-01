@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Card, Button, Space, Typography, Alert, App } from 'antd'
+import { Card, Button, Space, Typography, Alert, App, Input } from 'antd'
 import { RobotOutlined, SaveOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 import MonacoEditorComponent from './MonacoEditor'
 
 const { Title, Text } = Typography
+const { TextArea } = Input
 
 interface AIOutlinePanelProps {
   novelId: string
@@ -178,8 +179,8 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
           <div className="flex justify-between items-center mb-2">
             <div className="text-sm font-medium">当前提示词模板：</div>
             <Space>
-              <Button 
-                size="small" 
+              <Button
+                size="small"
                 onClick={() => {
                   setEditingPrompt(promptTemplate)
                   setIsEditingPrompt(true)
@@ -187,8 +188,8 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
               >
                 编辑
               </Button>
-              <Button 
-                size="small" 
+              <Button
+                size="small"
                 onClick={() => {
                   navigator.clipboard.writeText(promptTemplate)
                   message.success('已复制到剪贴板')
@@ -207,8 +208,8 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
                 className="mb-2"
               />
               <Space>
-                <Button 
-                  size="small" 
+                <Button
+                  size="small"
                   type="primary"
                   onClick={() => {
                     setPromptTemplate(editingPrompt)
@@ -218,7 +219,7 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
                 >
                   保存
                 </Button>
-                <Button 
+                <Button
                   size="small"
                   onClick={() => {
                     setEditingPrompt(promptTemplate)
@@ -236,7 +237,7 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
           )}
         </div>
       )}
-      
+
       <div className="bg-green-50 p-3 rounded border border-green-200">
         <div className="text-sm text-green-800 font-medium mb-2">✅ 自动读取信息</div>
         <div className="text-xs text-green-700 space-y-1">
@@ -266,7 +267,7 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
         >
           生成大纲
         </Button>
-        
+
         {output && (
           <Button
             icon={<SaveOutlined />}
@@ -284,7 +285,7 @@ export default function AIOutlinePanel({ novelId, outlineType, onApplied }: AIOu
           <MonacoEditorComponent
             value={output}
             onChange={setOutput}
-            onSave={() => {}} // 大纲生成结果不需要保存功能
+            showSaveButton={false}
             language="markdown"
             readOnly={false}
             novelId={novelId}

@@ -5,8 +5,6 @@ import { Card, Button, InputNumber, message, Space, Collapse } from 'antd'
 import { FileTextOutlined, SaveOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 
-const { Panel } = Collapse
-
 interface FullNovelSummaryPanelProps {
   novelId: string
 }
@@ -17,6 +15,7 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [summary, setSummary] = useState('')
+  const [filePath, setFilePath] = useState('')
   const [isExpanded, setIsExpanded] = useState(true)
   const headers = useMemo(() => ({ 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }), [token])
 
@@ -25,16 +24,16 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
       message.error('缺少小说ID')
       return
     }
-    
+
     try {
       setLoading(true)
-      const res = await fetch('/api/ai/full-novel-summary', { 
-        method: 'POST', 
-        headers, 
-        body: JSON.stringify({ 
+      const res = await fetch('/api/ai/full-novel-summary', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
           novel_id: novelId,
           max_sentences: maxSentences
-        }) 
+        })
       })
       const j = await res.json()
       if (res.ok && j.ok) {
@@ -46,8 +45,8 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
       }
     } catch {
       message.error('生成失败')
-    } finally { 
-      setLoading(false) 
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -69,7 +68,9 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
       })
       const j = await res.json()
       if (res.ok && j.ok) {
-        message.success(`全文概要已保存到 ${j.data?.file_path}`)
+        const savedPath = j.data?.file_path || ''
+        setFilePath(savedPath)
+        message.success(savedPath ? `全文概要已保存到 ${savedPath}` : '全文概要已保存')
       } else {
         message.error(j.error?.msg || '保存失败')
       }
@@ -81,7 +82,7 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
   }
 
   return (
-    <Card 
+    <Card
       title={
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span>
@@ -98,14 +99,14 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
               size="small"
               style={{ width: 80 }}
             />
-            <Button 
-              type="primary" 
+            <Button
+              type="primary"
               loading={loading}
               onClick={generate}
             >
               生成
             </Button>
-            <Button 
+            <Button
               icon={<SaveOutlined />}
               loading={saving}
               onClick={saveSummary}
@@ -121,35 +122,36 @@ export default function FullNovelSummaryPanel({ novelId }: FullNovelSummaryPanel
     >
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
         <div style={{ marginBottom: 16, color: '#666', fontSize: '12px' }}>
-          已保存到 summaries/full_novel_summary.md
+          {filePath ? `已保存到 ${filePath}` : '生成后可保存到 summaries 目录'}
         </div>
-        
-        <Collapse 
+
+        <Collapse
           activeKey={isExpanded ? ['summary'] : []}
           onChange={(keys) => setIsExpanded(keys.includes('summary'))}
           style={{ flex: 1, overflow: 'hidden' }}
-        >
-          <Panel 
-            header={`概要内容 (${summary.length}字符)`} 
-            key="summary"
-            style={{ height: '100%' }}
-          >
-            <div style={{ 
-              height: 'calc(100vh - 300px)', 
-              minHeight: '200px',
-              overflow: 'auto',
-              padding: '12px',
-              background: '#f5f5f5',
-              borderRadius: '4px',
-              whiteSpace: 'pre-wrap',
-              fontSize: '14px',
-              lineHeight: '1.6'
-            }}>
-              {summary || '请点击"生成"按钮生成全文概要'}
-            </div>
-          </Panel>
-        </Collapse>
-        
+          items={[
+            {
+              key: 'summary',
+              label: `概要内容 (${summary.length}字符)`,
+              children: (
+                <div style={{
+                  height: 'calc(100vh - 300px)',
+                  minHeight: '200px',
+                  overflow: 'auto',
+                  padding: '12px',
+                  background: '#f5f5f5',
+                  borderRadius: '4px',
+                  whiteSpace: 'pre-wrap',
+                  fontSize: '14px',
+                  lineHeight: '1.6'
+                }}>
+                  {summary || '请点击"生成"按钮生成全文概要'}
+                </div>
+              )
+            }
+          ]}
+        />
+
         <div style={{ marginTop: 16, color: '#666', fontSize: '12px' }}>
           请提供需要生成概要的章节内容。我会根据你提供的文本，提炼出关键信息，突出其中的关键冲突、转折与推进情节。
         </div>

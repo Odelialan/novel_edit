@@ -7,6 +7,11 @@ interface User {
   created_at: string
 }
 
+export interface SetupResult {
+  success: boolean
+  message?: string
+}
+
 interface AuthState {
   isAuthenticated: boolean
   user: User | null
@@ -14,7 +19,16 @@ interface AuthState {
   login: (email: string, password: string) => Promise<boolean>
   logout: () => void
   checkAuth: () => void
-  setup: (email: string, password: string) => Promise<boolean>
+  register: (email: string, password: string) => Promise<SetupResult>
+}
+
+function getErrorMessage(error: unknown): string | undefined {
+  if (error && typeof error === 'object' && 'response' in error) {
+    const res = (error as { response?: { data?: { error?: { msg?: string }; detail?: string } } }).response
+    if (res?.data?.error?.msg) return res.data.error.msg
+    if (typeof res?.data?.detail === 'string') return res.data.detail
+  }
+  return undefined
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -29,7 +43,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const { token, user } = response.data.data
         Cookies.set('auth_token', token, { expires: 7 })
         api.defaults.headers.common['Authorization'] = `Bearer ${token}`
-        
+
         set({
           isAuthenticated: true,
           user,
@@ -47,7 +61,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   logout: () => {
     Cookies.remove('auth_token')
     delete api.defaults.headers.common['Authorization']
-    
+
     set({
       isAuthenticated: false,
       user: null,
@@ -70,7 +84,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       api.defaults.headers.common['Authorization'] = `Bearer ${token}`
       const response = await api.get('/auth/me')
-      
+
       if (response.data.ok) {
         set({
           isAuthenticated: true,
@@ -86,13 +100,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  setup: async (email: string, password: string) => {
+  register: async (email: string, password: string): Promise<SetupResult> => {
     try {
-      const response = await api.post('/auth/setup', { email, password })
-      return response.data.ok
+      const response = await api.post('/auth/register', { email, password })
+      if (response.data.ok) return { success: true, message: response.data.data?.message }
+      const msg = response.data.error?.msg
+      return { success: false, message: msg || '注册失败' }
     } catch (error) {
-      console.error('Setup failed:', error)
-      return false
+      console.error('Register failed:', error)
+      return { success: false, message: getErrorMessage(error) || '注册失败，请重试' }
     }
   }
-})) 
+}))

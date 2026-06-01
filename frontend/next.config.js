@@ -1,4 +1,8 @@
 const path = require('path')
+
+const backendUrl = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
+const backendOrigin = new URL(backendUrl)
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -6,16 +10,16 @@ const nextConfig = {
     return [
       {
         source: '/api/:path*',
-        destination: 'http://localhost:8000/api/:path*',
+        destination: `${backendUrl}/api/:path*`,
       },
     ]
   },
   images: {
     remotePatterns: [
       {
-        protocol: 'http',
-        hostname: 'localhost',
-        port: '8000',
+        protocol: backendOrigin.protocol.replace(':', ''),
+        hostname: backendOrigin.hostname,
+        port: backendOrigin.port,
         pathname: '/static/**',
       },
     ],
@@ -23,4 +27,4 @@ const nextConfig = {
   outputFileTracingRoot: path.resolve(__dirname),
 }
 
-module.exports = nextConfig 
+module.exports = nextConfig

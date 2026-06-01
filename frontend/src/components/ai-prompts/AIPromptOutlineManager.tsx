@@ -30,7 +30,7 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
   const [newPromptValue, setNewPromptValue] = useState('')
   const [newPromptType, setNewPromptType] = useState('story_background')
   const [currentView, setCurrentView] = useState<'main' | 'story_background' | 'power_system' | 'history_background' | 'story_timeline' | 'story_location' | 'main_plot' | 'volume_summary'>('main')
-  
+
   const outlineTypes = [
     { key: 'story_background', label: '故事背景设定' },
     { key: 'power_system', label: '力量体系' },
@@ -42,6 +42,12 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
   ]
 
   // 检查认证状态
+  useEffect(() => {
+    if (isAuthenticated && token && currentView === 'main') {
+      loadOutlinePrompts()
+    }
+  }, [isAuthenticated, token, currentView])
+
   if (!isAuthenticated || !token) {
     return (
       <div style={{ textAlign: 'center', padding: '50px' }}>
@@ -50,12 +56,6 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
       </div>
     )
   }
-
-  useEffect(() => { 
-    if (currentView === 'main') {
-      loadOutlinePrompts() 
-    }
-  }, [token, currentView])
 
   const loadOutlinePrompts = async () => {
     setLoading(true)
@@ -191,9 +191,9 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <Tag color="blue">{key}</Tag>
         <Space>
-          <Button 
-            size="small" 
-            icon={<EditOutlined />} 
+          <Button
+            size="small"
+            icon={<EditOutlined />}
             onClick={() => setEditingPrompt({ key, value, type })}
           >
             编辑
@@ -218,7 +218,7 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
 
   const renderOutlineTypePage = (type: string, label: string) => {
     const prompts = outlinePrompts[type] || {}
-    
+
     return (
       <Card
         title={
@@ -239,7 +239,7 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
         }
         loading={loading}
       >
-        <Breadcrumb 
+        <Breadcrumb
           style={{ marginBottom: 16 }}
           items={[
             { title: 'AI提示词管理' },
@@ -256,7 +256,7 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
 
         <Title level={4}>{label}提示词</Title>
         {Object.entries(prompts).length > 0 ? (
-          Object.entries(prompts).map(([key, value]) => 
+          Object.entries(prompts).map(([key, value]) =>
             renderPromptEditor(type, key, value as string)
           )
         ) : (
@@ -314,7 +314,7 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
       }
       loading={loading}
     >
-      <Breadcrumb 
+      <Breadcrumb
         style={{ marginBottom: 16 }}
         items={[
           { title: 'AI提示词管理' },
@@ -330,14 +330,14 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
 
       <Tabs defaultActiveKey="story_background">
         {outlineTypes.map(type => (
-          <TabPane 
-            tab={type.label} 
+          <TabPane
+            tab={type.label}
             key={type.key}
           >
             <div style={{ marginBottom: 16 }}>
-              <Button 
-                type="primary" 
-                icon={<PlusOutlined />} 
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
                 onClick={() => {
                   setNewPromptType(type.key)
                   setIsModalVisible(true)
@@ -354,7 +354,7 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
             </div>
 
             {outlinePrompts[type.key] ? (
-              Object.entries(outlinePrompts[type.key]).map(([key, value]) => 
+              Object.entries(outlinePrompts[type.key]).map(([key, value]) =>
                 renderPromptEditor(type.key, key, value as string)
               )
             ) : (
@@ -362,9 +362,9 @@ export default function AIPromptOutlineManager({ novelId, onPromptSelect }: AIPr
             )}
 
             <div style={{ marginTop: 16 }}>
-              <Button 
-                type="link" 
-                icon={<ArrowRightOutlined />} 
+              <Button
+                type="link"
+                icon={<ArrowRightOutlined />}
                 onClick={() => setCurrentView(type.key as any)}
               >
                 进入{type.label}管理页面

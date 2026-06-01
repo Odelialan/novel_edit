@@ -93,7 +93,7 @@ try {
     $dockerVersion = docker --version 2>&1
     if ($LASTEXITCODE -eq 0) {
         Write-Host "✓ Docker installed: $dockerVersion" -ForegroundColor Green
-        
+
         # Check if Docker is running
         $dockerInfo = docker info 2>&1
         if ($LASTEXITCODE -eq 0) {
@@ -119,11 +119,11 @@ if ($useDocker) {
     Write-Host ""
     Write-Host "Using Docker mode..." -ForegroundColor Cyan
     Write-Host ""
-    
+
     # Build and start Docker services
     Write-Host "Building Docker images..." -ForegroundColor Yellow
     docker-compose build
-    
+
     if ($LASTEXITCODE -ne 0) {
         Write-Host "✗ Docker build failed, switching to local mode" -ForegroundColor Red
         $useDocker = $false
@@ -131,16 +131,16 @@ if ($useDocker) {
         Write-Host ""
         Write-Host "Starting services..." -ForegroundColor Yellow
         docker-compose up -d
-        
+
         if ($LASTEXITCODE -eq 0) {
             # Wait for services to start
             Write-Host "Waiting for services to start..." -ForegroundColor Yellow
             Start-Sleep -Seconds 15
-            
+
             # Check service status
             Write-Host "Checking service status..." -ForegroundColor Yellow
             docker-compose ps
-            
+
             Write-Host ""
             Write-Host "================================================" -ForegroundColor Green
             Write-Host "System started successfully!" -ForegroundColor Green
@@ -158,9 +158,8 @@ if ($useDocker) {
             Write-Host "- Stop services: docker-compose down" -ForegroundColor White
             Write-Host "- Restart services: docker-compose restart" -ForegroundColor White
             Write-Host ""
-            Write-Host "To start ngrok tunnel, run: .\scripts\start-ngrok.ps1" -ForegroundColor Yellow
             Write-Host "================================================" -ForegroundColor Green
-            
+
             Read-Host "Press any key to exit"
             exit 0
         } else {
@@ -175,7 +174,7 @@ if (-not $useDocker) {
     Write-Host ""
     Write-Host "Using local development mode..." -ForegroundColor Cyan
     Write-Host ""
-    
+
     # Create necessary directories
     $directories = @("novel_repo", "secrets", "logs")
     foreach ($dir in $directories) {
@@ -184,10 +183,10 @@ if (-not $useDocker) {
             Write-Host "Created directory: $dir" -ForegroundColor Yellow
         }
     }
-    
+
     # Backend setup
     Write-Host "Setting up backend..." -ForegroundColor Yellow
-    
+
     # Check if backend directory exists
     if (-not (Test-Path "backend")) {
         Write-Host "✗ Error: Backend directory not found!" -ForegroundColor Red
@@ -195,7 +194,7 @@ if (-not $useDocker) {
         Read-Host "Press any key to exit"
         exit 1
     }
-    
+
     # Check and setup virtual environment in project root
     if (Test-Path "venv\Scripts\Activate.ps1") {
         Write-Host "Activating project virtual environment..." -ForegroundColor Yellow
@@ -203,25 +202,25 @@ if (-not $useDocker) {
     } else {
         Write-Host "Creating project virtual environment..." -ForegroundColor Yellow
         python -m venv venv
-        
+
         Write-Host "Activating virtual environment..." -ForegroundColor Yellow
         & "venv\Scripts\Activate.ps1"
-        
+
         Write-Host "Installing backend dependencies..." -ForegroundColor Yellow
         pip install -r backend\requirements.txt
     }
-    
+
     # Start backend service
     Write-Host "Starting backend service..." -ForegroundColor Yellow
     Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; .\venv\Scripts\Activate.ps1; cd backend; python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload" -WindowStyle Normal
-    
+
     # Wait for backend to start
     Write-Host "Waiting for backend service to start..." -ForegroundColor Yellow
     Start-Sleep -Seconds 10
-    
+
     # Frontend setup
     Write-Host "Setting up frontend..." -ForegroundColor Yellow
-    
+
     # Check if frontend directory exists
     if (-not (Test-Path "frontend")) {
         Write-Host "✗ Error: Frontend directory not found!" -ForegroundColor Red
@@ -229,16 +228,16 @@ if (-not $useDocker) {
         Read-Host "Press any key to exit"
         exit 1
     }
-    
+
     Write-Host "Installing frontend dependencies..." -ForegroundColor Yellow
     Set-Location frontend
     npm install
-    
+
     Write-Host "Starting frontend service..." -ForegroundColor Yellow
     Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; npm run dev" -WindowStyle Normal
-    
+
     Set-Location ..
-    
+
     Write-Host ""
     Write-Host "================================================" -ForegroundColor Green
     Write-Host "Local development mode started successfully!" -ForegroundColor Green
@@ -257,7 +256,6 @@ if (-not $useDocker) {
     Write-Host "- Close corresponding window to stop service" -ForegroundColor White
     Write-Host "- Virtual environment: .\venv\Scripts\Activate.ps1" -ForegroundColor White
     Write-Host ""
-    Write-Host "To start ngrok tunnel, run: .\scripts\start-ngrok.ps1" -ForegroundColor Yellow
     Write-Host "================================================" -ForegroundColor Green
 }
 

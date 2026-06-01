@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Layout, Button, Typography, Space, Modal, Input, App, List, Card, Spin, Select, Tabs, Tag, Popconfirm } from 'antd'
-import { FileTextOutlined, PlusOutlined, SaveOutlined, ReloadOutlined, DragOutlined, FormOutlined, RobotOutlined, DeleteOutlined } from '@ant-design/icons'
+import { FileTextOutlined, PlusOutlined, ReloadOutlined, DragOutlined, FormOutlined, RobotOutlined, DeleteOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons'
 import MonacoEditorComponent from './MonacoEditor'
 import { useAuthStore } from '@/store/authStore'
 import AIOutlinePanel from './AIOutlinePanel'
@@ -17,6 +17,12 @@ interface OutlineItem {
   path: string
   modified: string
   size: number
+}
+
+interface HeadingItem {
+  id: string
+  level: number
+  title: string
 }
 
 interface OutlineManagerProps {
@@ -238,11 +244,52 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false)
   const [selectedTemplate, setSelectedTemplate] = useState<string>('')
   const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [fileListCollapsed, setFileListCollapsed] = useState(false)
+  const [aiPanelCollapsed, setAiPanelCollapsed] = useState(false)
+  const [headingListCollapsed, setHeadingListCollapsed] = useState(false)
+  const [headingWidth, setHeadingWidth] = useState(220)
+  const headingWidthRef = useRef(220)
+  const [fileListWidth, setFileListWidth] = useState(300)
+  const fileListWidthRef = useRef(300)
+
+  const startFileListResize = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startWidth = fileListWidthRef.current
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(180, Math.min(500, startWidth + ev.clientX - startX))
+      fileListWidthRef.current = next
+      setFileListWidth(next)
+    }
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
+
+  const startHeadingResize = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startWidth = headingWidthRef.current
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(150, Math.min(500, startWidth + ev.clientX - startX))
+      headingWidthRef.current = next
+      setHeadingWidth(next)
+    }
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
 
 
   const [showAIPanel, setShowAIPanel] = useState(false)
   const [selectedOutlineType, setSelectedOutlineType] = useState<string>('story_background')
-  
+
   const outlineTypes = [
     { key: 'story_background', label: '故事背景设定' },
     { key: 'power_system', label: '力量体系' },
@@ -259,37 +306,68 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
     'Authorization': `Bearer ${token}`
   }), [token])
 
+  const headingItems = useMemo<HeadingItem[]>(() => {
+    return content
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .map((line, index) => {
+        const match = /^(#{1,6})\s+(.+)$/.exec(line)
+        if (!match) return null
+        return {
+          id: `md-heading-${index}`,
+          level: match[1].length,
+          title: match[2].trim(),
+        }
+      })
+      .filter((item): item is HeadingItem => Boolean(item))
+  }, [content])
+
+  const jumpToHeading = (heading: HeadingItem) => {
+    document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const normalizePath = (path: string) => path.replace(/\\/g, '/')
+
+  const makeOutlineItem = (path: string, modified = new Date().toISOString(), size = 0): OutlineItem => ({
+    id: path,
+    title: path.replace(/^outlines\//, ''),
+    path,
+    modified,
+    size,
+  })
+
   useEffect(() => {
     loadOutlines()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [novelId])
 
-  const loadOutlines = async () => {
+  const loadOutlines = async (): Promise<OutlineItem[]> => {
     setIsLoading(true)
     try {
       console.log('Loading outlines for novel:', novelId)
       const res = await fetch(`/api/sync/pull?novel_id=${encodeURIComponent(novelId)}`, { headers })
       console.log('Pull API response:', res.status, res.ok)
-      
+
       if (!res.ok) {
         console.error('Pull API failed:', res.status)
-        return
+        return []
       }
-      
+
       const result = await res.json()
       console.log('Pull API result:', result)
-      
+
       if (!result.ok) {
         console.error('Pull API not ok:', result)
-        return
+        return []
       }
-      
+
       const files: Record<string, any> = result.data?.files || {}
       console.log('All files:', files)
 
       // 先标准化路径为正斜杠，再过滤与映射
       const normalizedEntries = Object.entries(files).map(([rawPath, meta]) => {
-        const path = (rawPath as string).replace(/\\/g, '/')
+        const path = normalizePath(rawPath as string)
         return [path, meta] as [string, any]
       })
 
@@ -303,18 +381,20 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
           size: meta.size,
         }))
         .sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
-      
+
       console.log('Outline items:', outlineItems)
       setOutlines(outlineItems)
-      
+
       // 保持当前选中项仍然有效
       if (selected) {
         const again = outlineItems.find(i => i.path === selected.path) || null
         setSelected(again)
       }
+      return outlineItems
     } catch (e) {
       console.error('Load outlines error:', e)
       message.error('加载大纲失败')
+      return []
     } finally {
       setIsLoading(false)
     }
@@ -356,23 +436,23 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
   const clearCache = async () => {
     try {
       console.log('Clearing cache for novel:', novelId)
-      
+
       // 清理前端缓存
       setOutlines([])
       setSelected(null)
       setContent('')
-      
+
       // 调用后端清理缓存API
-      const res = await fetch(`/api/sync/clear-cache?novel_id=${encodeURIComponent(novelId)}`, { 
+      const res = await fetch(`/api/sync/clear-cache?novel_id=${encodeURIComponent(novelId)}`, {
         method: 'POST',
         headers: {
           ...headers,
           'Content-Type': 'application/json'
         }
       })
-      
+
       console.log('Clear cache API response:', res.status, res.ok)
-      
+
       if (res.ok) {
         const result = await res.json()
         console.log('Clear cache API result:', result)
@@ -382,10 +462,10 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
         console.error('Clear cache API error:', errorText)
         message.warning('缓存清理失败，但已清理前端缓存')
       }
-      
+
       // 无论后端是否成功，都重新加载大纲
       await loadOutlines()
-      
+
     } catch (e) {
       console.error('Clear cache error:', e)
       message.warning('缓存清理失败，但已清理前端缓存')
@@ -410,9 +490,9 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
     }
 
     const path = `outlines/${fileBase}.md`
-    
+
     console.log('Creating from template:', { fileBase, path, novelId, templateName: template.name })
-    
+
     try {
       const res = await fetch('/api/sync/push', {
         method: 'POST',
@@ -427,18 +507,23 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
           timestamp: new Date().toISOString()
         })
       })
-      
+
       console.log('Template API response:', res.status, res.ok)
-      
+
       if (res.ok) {
         const result = await res.json()
         console.log('Template API result:', result)
-        
+        if (!result.ok) {
+          message.error(result.error?.msg || '模板创建失败')
+          return
+        }
+        const actualPath = normalizePath(result.data?.path || path)
+
         message.success('已从模板创建大纲')
         setIsTemplateModalVisible(false)
         setSelectedTemplate('')
-        await loadOutlines()
-        const created = { id: path, title: `${fileBase}.md`, path, modified: new Date().toISOString(), size: 0 }
+        const latestOutlines = await loadOutlines()
+        const created = latestOutlines.find(item => item.path === actualPath) || makeOutlineItem(actualPath, new Date().toISOString(), template.content.length)
         setSelected(created)
         setContent(template.content)
       } else {
@@ -459,9 +544,10 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
       return
     }
     const path = `outlines/${fileBase}.md`
-    
+    const initialContent = `# ${newTitle}\n\n`
+
     console.log('Creating outline:', { fileBase, path, novelId, newTitle })
-    
+
     try {
       const res = await fetch('/api/sync/push', {
         method: 'POST',
@@ -472,24 +558,29 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
         body: JSON.stringify({
           novel_id: novelId,
           path,
-          content: `# ${newTitle}\n\n`,
+          content: initialContent,
           timestamp: new Date().toISOString()
         })
       })
-      
+
       console.log('API response:', res.status, res.ok)
-      
+
       if (res.ok) {
         const result = await res.json()
         console.log('API result:', result)
-        
+        if (!result.ok) {
+          message.error(result.error?.msg || '创建失败')
+          return
+        }
+        const actualPath = normalizePath(result.data?.path || path)
+
         message.success('已创建大纲')
         setIsCreating(false)
         setNewTitle('')
-        await loadOutlines()
-        const created = { id: path, title: `${fileBase}.md`, path, modified: new Date().toISOString(), size: 0 }
+        const latestOutlines = await loadOutlines()
+        const created = latestOutlines.find(item => item.path === actualPath) || makeOutlineItem(actualPath, new Date().toISOString(), initialContent.length)
         setSelected(created)
-        setContent(`# ${newTitle}\n\n`)
+        setContent(initialContent)
       } else {
         const errorText = await res.text()
         console.error('API error:', errorText)
@@ -501,11 +592,14 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
     }
   }
 
-  const handleSave = async () => {
+  const handleSave = async (nextContent?: string) => {
+    if (isSaving) return false
+
     if (!selected) {
       message.warning('请先选择一个大纲')
-      return
+      return false
     }
+    const contentToSave = nextContent ?? content
     setIsSaving(true)
     try {
       const res = await fetch('/api/sync/push', {
@@ -517,16 +611,34 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
         body: JSON.stringify({
           novel_id: novelId,
           path: selected.path,
-          content,
+          content: contentToSave,
           timestamp: new Date().toISOString()
         })
       })
-      if (res.ok) {
-        message.success('已保存')
-        await loadOutlines()
+      if (!res.ok) {
+        message.error(`保存失败: ${res.status}`)
+        return false
       }
+
+      const result = await res.json()
+      if (!result.ok) {
+        message.error(result.error?.msg || '保存失败')
+        return false
+      }
+
+      const savedPath = normalizePath(result.data?.path || selected.path)
+      const latestOutlines = await loadOutlines()
+      const saved = latestOutlines.find(item => item.path === savedPath)
+      if (saved) {
+        setSelected(saved)
+      } else if (savedPath !== selected.path) {
+        setSelected(makeOutlineItem(savedPath, new Date().toISOString(), contentToSave.length))
+      }
+
+      return true
     } catch (e) {
       message.error('保存失败')
+      return false
     } finally {
       setIsSaving(false)
     }
@@ -557,7 +669,7 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
     const currentOutlines = [...outlines]
     const fromIndex = currentOutlines.findIndex(o => o.id === draggingId)
     const toIndex = currentOutlines.findIndex(o => o.id === targetOutlineId)
-    
+
     if (fromIndex < 0 || toIndex < 0) {
       setDraggingId(null)
       return
@@ -566,7 +678,7 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
     // 重新排列大纲
     const [movedOutline] = currentOutlines.splice(fromIndex, 1)
     currentOutlines.splice(toIndex, 0, movedOutline)
-    
+
     setOutlines(currentOutlines)
     setDraggingId(null)
   }
@@ -578,7 +690,7 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
         method: 'DELETE',
         headers
       })
-      
+
       if (res.ok) {
         const result = await res.json()
         if (result.ok) {
@@ -605,15 +717,37 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
   }
 
   return (
-    <Layout className="h-full">
-      <Sider width={300} className="bg-white border-r">
-        <div className="p-4">
+    <Layout className="h-full" style={{ flexDirection: 'row' }}>
+      <div
+        style={{
+          width: fileListCollapsed ? 48 : fileListWidth,
+          minWidth: fileListCollapsed ? 48 : fileListWidth,
+          flexShrink: 0,
+          position: 'relative',
+          height: '100%',
+          overflow: 'hidden',
+          background: 'white',
+          borderRight: '1px solid #f0f0f0',
+        }}
+      >
+        {fileListCollapsed ? (
+          <div className="p-2">
+            <Button
+              type="text"
+              icon={<MenuUnfoldOutlined />}
+              onClick={() => setFileListCollapsed(false)}
+              title="展开文件目录"
+            />
+          </div>
+        ) : (
+        <div className="flex h-full flex-col p-4">
           <div className="flex justify-between items-center mb-4">
             <Title level={4} className="!mb-0">
               <FileTextOutlined className="mr-2" />
               大纲
             </Title>
             <Space>
+              <Button type="text" icon={<MenuFoldOutlined />} onClick={() => setFileListCollapsed(true)} title="收起文件目录" />
               <Button type="text" icon={<ReloadOutlined />} onClick={refresh} loading={isRefreshing} />
               <Button type="text" icon={<DeleteOutlined />} onClick={clearCache} title="清理缓存" />
               <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
@@ -623,20 +757,21 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
           </div>
 
           <div className="mb-4 space-y-2">
-            <Button 
-              type="dashed" 
-              icon={<FormOutlined />} 
+            <Button
+              type="dashed"
+              icon={<FormOutlined />}
               onClick={handleCreateFromTemplate}
               className="w-full"
             >
               从模板创建
             </Button>
-            
+
 
           </div>
 
 
 
+          <div className="min-h-0 flex-1 overflow-y-scroll overflow-x-hidden pr-1">
           <Card size="small" className="border-none">
             {isLoading ? (
               <div className="py-8 text-center"><Spin /></div>
@@ -656,9 +791,9 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
                     onDragOver={onDragOver}
                     onDrop={() => onDrop(item.id)}
                     actions={[
-                      <DragOutlined 
-                        key="drag" 
-                        className="text-gray-400 cursor-move hover:text-gray-600" 
+                      <DragOutlined
+                        key="drag"
+                        className="text-gray-400 cursor-move hover:text-gray-600"
                         title="拖拽排序"
                       />,
                       <Popconfirm
@@ -672,8 +807,8 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
                         okText="确定"
                         cancelText="取消"
                       >
-                        <DeleteOutlined 
-                          className="text-red-400 hover:text-red-600" 
+                        <DeleteOutlined
+                          className="text-red-400 hover:text-red-600"
                           onClick={(e) => e.stopPropagation()}
                         />
                       </Popconfirm>
@@ -694,22 +829,108 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
               拖拽大纲项目可调整显示顺序
             </div>
           </Card>
+          </div>
         </div>
-      </Sider>
+        )}
+        {!fileListCollapsed && (
+          <div
+            style={{
+              position: 'absolute',
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: 4,
+              cursor: 'col-resize',
+              zIndex: 10,
+            }}
+            onMouseDown={startFileListResize}
+            onMouseEnter={e => (e.currentTarget.style.background = '#bfdbfe')}
+            onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+          />
+        )}
+      </div>
 
-      <Content className="p-4">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-full">
+      {selected && (
+        <div
+          style={{
+            width: headingListCollapsed ? 48 : headingWidth,
+            minWidth: headingListCollapsed ? 48 : headingWidth,
+            flexShrink: 0,
+            position: 'relative',
+            height: '100%',
+            overflow: 'hidden',
+          }}
+          className="bg-white border-r border-gray-200"
+        >
+          {headingListCollapsed ? (
+            <div className="p-2">
+              <Button
+                type="text"
+                icon={<MenuUnfoldOutlined />}
+                onClick={() => setHeadingListCollapsed(false)}
+                title="展开标题目录"
+              />
+            </div>
+          ) : (
+            <div className="flex h-full flex-col">
+              <div className="flex items-center justify-between border-b border-gray-200 px-3 py-3">
+                <div className="text-sm font-semibold text-gray-800">标题目录</div>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<MenuFoldOutlined />}
+                  onClick={() => setHeadingListCollapsed(true)}
+                  title="收起标题目录"
+                />
+              </div>
+              <div className="flex-1 overflow-auto px-2 py-3">
+                {headingItems.length > 0 ? (
+                  <div className="space-y-1">
+                    {headingItems.map(heading => (
+                      <button
+                        key={`${heading.id}-${heading.title}`}
+                        type="button"
+                        className="block w-full truncate rounded px-2 py-1 text-left text-sm"
+                        style={{ paddingLeft: Math.min(heading.level - 1, 4) * 14 + 8, color: '#1f2937', backgroundColor: 'transparent' }}
+                        onMouseEnter={e => { e.currentTarget.style.color = '#1d4ed8'; e.currentTarget.style.backgroundColor = '#eff6ff' }}
+                        onMouseLeave={e => { e.currentTarget.style.color = '#1f2937'; e.currentTarget.style.backgroundColor = 'transparent' }}
+                        onClick={() => jumpToHeading(heading)}
+                        title={heading.title}
+                      >
+                        {heading.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-2 text-xs text-slate-500">当前文件没有标题</div>
+                )}
+              </div>
+              {/* Drag resize handle */}
+              <div
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 4,
+                  cursor: 'col-resize',
+                  zIndex: 10,
+                }}
+                onMouseDown={startHeadingResize}
+                onMouseEnter={e => (e.currentTarget.style.background = '#bfdbfe')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      <Content className="min-w-0 p-4">
+        <div className="flex h-full min-w-0 gap-4">
           {/* 左侧：大纲编辑区域 */}
-          <div className="lg:col-span-2">
+          <div className="min-w-0 flex-1">
             <Card
               title={selected ? selected.title : '请选择或新建大纲'}
-              extra={
-                <Space>
-                  <Button type="primary" icon={<SaveOutlined />} onClick={handleSave} disabled={!selected} loading={isSaving}>
-                    保存
-                  </Button>
-                </Space>
-              }
               className="h-full"
               styles={{ body: { height: 'calc(100% - 60px)', padding: 0 } }}
             >
@@ -721,18 +942,38 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
                   novelId={novelId}
                   language="markdown"
                   theme="vs-dark"
+                  readOnly={!selected}
                 />
               </div>
             </Card>
           </div>
 
           {/* 右侧：AI生成面板 */}
-          <div className="lg:col-span-1">
+          {aiPanelCollapsed ? (
+            <div className="flex w-12 shrink-0 items-start justify-center rounded border bg-white py-2">
+              <Button
+                type="text"
+                icon={<MenuFoldOutlined />}
+                onClick={() => setAiPanelCollapsed(false)}
+                title="展开右侧栏"
+              />
+            </div>
+          ) : (
+          <div className="w-[360px] shrink-0">
             <Card
               title={
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <RobotOutlined className="mr-2" />
-                  <span>AI生成</span>
+                <div className="flex items-center justify-between">
+                  <div style={{ display: 'flex', alignItems: 'center' }}>
+                    <RobotOutlined className="mr-2" />
+                    <span>AI生成</span>
+                  </div>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<MenuUnfoldOutlined />}
+                    onClick={() => setAiPanelCollapsed(true)}
+                    title="收起右侧栏"
+                  />
                 </div>
               }
               className="h-full"
@@ -781,8 +1022,9 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
               </div>
             </Card>
           </div>
+          )}
         </div>
-        
+
         {/* AI生成面板 */}
         {showAIPanel && (
           <Modal
@@ -798,8 +1040,8 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
             footer={null}
             destroyOnHidden
           >
-            <AIOutlinePanel 
-              novelId={novelId} 
+            <AIOutlinePanel
+              novelId={novelId}
               outlineType={selectedOutlineType}
               onApplied={() => {
                 setShowAIPanel(false)
@@ -842,11 +1084,12 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
        >
          <div className="space-y-4">
            <Text>选择以下预设模板快速创建大纲：</Text>
-           
+
            <Tabs
              type="card"
              activeKey={selectedTemplate}
              onChange={setSelectedTemplate}
+             destroyOnHidden
              items={Object.entries(OUTLINE_TEMPLATES).map(([key, template]) => ({
                key,
                label: template.name,
@@ -864,5 +1107,3 @@ export default function OutlineManager({ novelId }: OutlineManagerProps) {
     </Layout>
   )
 }
-
-

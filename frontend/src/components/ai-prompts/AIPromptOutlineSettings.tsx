@@ -32,7 +32,7 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
   const [newPromptValue, setNewPromptValue] = useState('')
   const [newPromptType, setNewPromptType] = useState('random')
   const [activeTab, setActiveTab] = useState<string>('story_background')
-  
+
   const outlineTypes = [
     { key: 'story_background', label: '故事背景设定' },
     { key: 'power_system', label: '力量体系' },
@@ -45,6 +45,12 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
   ]
 
   // 检查认证状态
+  useEffect(() => {
+    if (isAuthenticated && token) {
+      loadOutlinePrompts()
+    }
+  }, [isAuthenticated, token])
+
   if (!isAuthenticated || !token) {
     return (
       <div style={{ textAlign: 'center', padding: '50px' }}>
@@ -54,18 +60,14 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
     )
   }
 
-  useEffect(() => {
-    loadOutlinePrompts()
-  }, [token])
-
   const loadOutlinePrompts = async () => {
     try {
       setLoading(true)
       const scope = novelId ? 'novel' : 'global'
-      const url = novelId 
+      const url = novelId
         ? `/api/utils/prompts?scope=${scope}&novel_id=${encodeURIComponent(novelId)}`
         : `/api/utils/prompts?scope=${scope}`
-      
+
       const response = await fetch(url, { headers })
       if (response.ok) {
         const result = await response.json()
@@ -83,10 +85,10 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
   const saveOutlinePrompt = async (key: string, type: string, value: string) => {
     try {
       const scope = novelId ? 'novel' : 'global'
-      const url = novelId 
+      const url = novelId
         ? `/api/utils/prompts?scope=${scope}&novel_id=${encodeURIComponent(novelId)}`
         : `/api/utils/prompts?scope=${scope}`
-      
+
       const response = await fetch(url, {
         method: 'POST',
         headers,
@@ -123,10 +125,10 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
 
     try {
       const scope = novelId ? 'novel' : 'global'
-      const url = novelId 
+      const url = novelId
         ? `/api/utils/prompts?scope=${scope}&novel_id=${encodeURIComponent(novelId)}`
         : `/api/utils/prompts?scope=${scope}`
-      
+
       const response = await fetch(url, {
         method: 'POST',
         headers,
@@ -160,7 +162,7 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
 
   const renderPromptEditor = (key: string, type: string, value: string) => {
     const isEditing = editingPrompt?.key === key && editingPrompt?.type === type
-    
+
     if (isEditing) {
       return (
         <div key={`${key}-${type}`} style={{ marginBottom: 16, padding: 16, border: '1px solid #d9d9d9', borderRadius: 6 }}>
@@ -174,9 +176,9 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
             style={{ marginBottom: 8 }}
           />
           <Space>
-            <Button 
-              type="primary" 
-              icon={<SaveOutlined />} 
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
               onClick={() => saveOutlinePrompt(key, type, editingPrompt.value)}
             >
               保存
@@ -193,19 +195,19 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
       <div key={`${key}-${type}`} style={{ marginBottom: 16, padding: 16, border: '1px solid #d9d9d9', borderRadius: 6 }}>
         <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text strong>{type === 'random' ? '随机生成' : '定向生成'}</Text>
-          <Button 
-            type="text" 
-            icon={<EditOutlined />} 
+          <Button
+            type="text"
+            icon={<EditOutlined />}
             onClick={() => setEditingPrompt({ key, type, value })}
           >
             编辑
           </Button>
         </div>
-        <div style={{ 
-          backgroundColor: '#f5f5f5', 
-          padding: 12, 
-          borderRadius: 4, 
-          maxHeight: 200, 
+        <div style={{
+          backgroundColor: '#f5f5f5',
+          padding: 12,
+          borderRadius: 4,
+          maxHeight: 200,
           overflow: 'auto',
           whiteSpace: 'pre-wrap',
           fontSize: '12px'
@@ -219,7 +221,7 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
   const renderOutlineTab = (outlineType: string) => {
     const outlineData = outlinePrompts[outlineType]
     if (!outlineData) return <Text type="secondary">暂无数据</Text>
-    
+
     return (
       <div>
         <Title level={4}>{outlineTypes.find(t => t.key === outlineType)?.label}提示词</Title>
@@ -234,9 +236,9 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
       title={
         <div style={{ display: 'flex', alignItems: 'center' }}>
           {onBack && (
-            <Button 
-              type="text" 
-              icon={<ArrowLeftOutlined />} 
+            <Button
+              type="text"
+              icon={<ArrowLeftOutlined />}
               onClick={onBack}
               style={{ marginRight: 8 }}
             />
@@ -257,7 +259,7 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
       }
       loading={loading}
     >
-      <Breadcrumb 
+      <Breadcrumb
         style={{ marginBottom: 16 }}
         items={[
           { title: 'AI提示词管理' },
@@ -272,8 +274,8 @@ export default function AIPromptOutlineSettings({ novelId, onBack }: AIPromptOut
         </Text>
       </div>
 
-      <Tabs 
-        defaultActiveKey="story_background" 
+      <Tabs
+        defaultActiveKey="story_background"
         onChange={setActiveTab}
         items={outlineTypes.map(type => ({
           key: type.key,

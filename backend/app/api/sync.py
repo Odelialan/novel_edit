@@ -2,10 +2,16 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from app.models import APIResponse, SyncPushRequest, SyncPullResponse
 from app.auth import get_current_user
 from app.services.file_service import file_service
+from app.utils.safe_io import atomic_write_text
 import os
+import logging
+import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Optional
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 @router.post("/push", response_model=APIResponse)
 async def sync_push(
@@ -20,7 +26,7 @@ async def sync_push(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="无效的文件路径"
             )
-        
+
         # 验证小说存在
         config = file_service.get_novel_config(request.novel_id)
         if not config:
@@ -28,11 +34,11 @@ async def sync_push(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="小说不存在"
             )
-        
+
         # 确保路径在小说目录下
         novel_path = file_service.novel_repo_path / request.novel_id
         full_path = novel_path / request.path
-        
+
         # 检查路径是否在小说目录内
         try:
             full_path.resolve().relative_to(novel_path.resolve())
@@ -41,41 +47,41 @@ async def sync_push(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="路径不在小说目录范围内"
             )
-        
+
         # 确保目录存在
         full_path.parent.mkdir(parents=True, exist_ok=True)
-        
+
         # 如果是outlines目录下的文件，检查是否需要自动编号
         if request.path.startswith("outlines/") and request.path.endswith(".md"):
             from app.utils.file_naming import FileNamingUtils
-            
+
             # 检查文件是否已存在
             if not full_path.exists():
                 # 文件不存在，使用自动编号创建新文件
                 base_filename = request.path[9:-3]  # 去掉 "outlines/" 和 ".md"
-                
+
                 # 生成带编号的文件名
                 numbered_filename = FileNamingUtils.generate_numbered_filename(
                     base_name=base_filename,
                     directory=full_path.parent,
                     extension='.md'
                 )
-                
+
                 # 更新文件路径
                 full_path = full_path.parent / numbered_filename
                 # 更新返回的路径
                 request.path = f"outlines/{numbered_filename}"
             # 如果文件已存在，直接使用原路径进行更新
-        
-        # 写入文件
-        with open(full_path, 'w', encoding='utf-8') as f:
-            f.write(request.content)
-        
+
+        # 写入文件。先统一为 LF，避免 Windows 文本模式把 CRLF 写成 CRCRLF，导致反复保存后空行膨胀。
+        content = request.content.replace("\r\n", "\n").replace("\r", "\n")
+        atomic_write_text(full_path, content)
+
         # 创建版本快照（如果是chapters目录下的txt文件）
         version_id = ""
         if request.path.startswith("chapters/") and request.path.endswith(".txt"):
             version_id = file_service.create_version_snapshot(request.novel_id, full_path)
-        
+
         return APIResponse(
             ok=True,
             data={
@@ -109,32 +115,32 @@ async def sync_pull(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="小说不存在"
             )
-        
+
         novel_path = file_service.novel_repo_path / novel_id
         files_info = {}
-        
+
         # 遍历小说目录下的所有文件
         for file_path in novel_path.rglob("*"):
             if file_path.is_file() and not file_path.name.startswith('.'):
                 # 跳过隐藏目录和系统目录
                 if any(part.startswith('.') for part in file_path.parts):
                     continue
-                    
+
                 relative_path = str(file_path.relative_to(novel_path))
                 stat = file_path.stat()
-                
+
                 # 计算文件的ETag（使用修改时间和大小）
                 etag = f"{stat.st_mtime}-{stat.st_size}"
-                
+
                 files_info[relative_path] = {
                     "etag": etag,
                     "mtime": stat.st_mtime,
                     "size": stat.st_size,
                     "modified": __import__("datetime").datetime.fromtimestamp(stat.st_mtime).isoformat()
                 }
-        
-        print(f"Found {len(files_info)} files for novel {novel_id}: {list(files_info.keys())}")
-        
+
+        logger.debug("Found %s files for novel %s", len(files_info), novel_id)
+
         return APIResponse(
             ok=True,
             data={
@@ -168,7 +174,7 @@ async def download_file(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="无效的文件路径"
             )
-        
+
         # 验证小说存在
         config = file_service.get_novel_config(novel_id)
         if not config:
@@ -176,17 +182,17 @@ async def download_file(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="小说不存在"
             )
-        
+
         novel_path = file_service.novel_repo_path / novel_id
         file_path = novel_path / path
-        
+
         # 检查文件是否存在
         if not file_path.exists() or not file_path.is_file():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="文件不存在"
             )
-        
+
         # 检查路径是否在小说目录内
         try:
             file_path.resolve().relative_to(novel_path.resolve())
@@ -195,11 +201,11 @@ async def download_file(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="路径不在小说目录范围内"
             )
-        
+
         # 读取文件内容
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
-        
+
         return APIResponse(
             ok=True,
             data={
@@ -217,15 +223,22 @@ async def download_file(
         return APIResponse(
             ok=False,
             error={"code": "500", "msg": f"下载文件失败: {str(e)}"}
-        ) 
+        )
 
 @router.post("/clear-cache")
 async def clear_cache(
     novel_id: str,
+    older_than_days: Optional[int] = None,
     current_user: dict = Depends(get_current_user)
 ):
     """清理小说相关的缓存和临时文件"""
     try:
+        if older_than_days is not None and older_than_days < 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="清理天数不能小于 0"
+            )
+
         # 验证小说存在
         config = file_service.get_novel_config(novel_id)
         if not config:
@@ -233,38 +246,81 @@ async def clear_cache(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="小说不存在"
             )
-        
+
         novel_path = file_service.novel_repo_path / novel_id
-        
-        # 清理 .versions 目录
-        versions_dir = novel_path / ".versions"
-        if versions_dir.exists():
-            import shutil
-            shutil.rmtree(versions_dir)
-            print(f"已清理版本目录: {versions_dir}")
-        
+        cutoff = None
+        if older_than_days is not None:
+            cutoff = datetime.utcnow() - timedelta(days=older_than_days)
+
+        def clean_directory(target_dir: Path) -> dict:
+            result = {"deleted_files": 0, "freed_bytes": 0}
+            if not target_dir.exists():
+                return result
+
+            if cutoff is None:
+                for file_path in target_dir.rglob("*"):
+                    if file_path.is_file():
+                        try:
+                            result["freed_bytes"] += file_path.stat().st_size
+                            result["deleted_files"] += 1
+                        except OSError:
+                            continue
+                shutil.rmtree(target_dir)
+                return result
+
+            cutoff_ts = cutoff.timestamp()
+            for file_path in sorted(target_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                try:
+                    if file_path.is_file() and file_path.stat().st_mtime <= cutoff_ts:
+                        result["freed_bytes"] += file_path.stat().st_size
+                        file_path.unlink()
+                        result["deleted_files"] += 1
+                    elif file_path.is_dir():
+                        try:
+                            file_path.rmdir()
+                        except OSError:
+                            pass
+                except OSError:
+                    continue
+            return result
+
+        version_result = file_service.cleanup_version_files(novel_id, older_than_days=older_than_days)
+
         # 清理 deleted 目录
-        deleted_dir = novel_path / "deleted"
-        if deleted_dir.exists():
-            import shutil
-            shutil.rmtree(deleted_dir)
-            print(f"已清理删除目录: {deleted_dir}")
-        
-        # 清理其他可能的缓存目录
+        deleted_result = clean_directory(novel_path / "deleted")
+        if deleted_result["deleted_files"]:
+            logger.info("Cleaned deleted directory")
+
+        cache_results = {}
         cache_dirs = [".cache", "temp", "tmp"]
         for cache_dir_name in cache_dirs:
-            cache_dir = novel_path / cache_dir_name
-            if cache_dir.exists():
-                import shutil
-                shutil.rmtree(cache_dir)
-                print(f"已清理缓存目录: {cache_dir}")
-        
+            cache_results[cache_dir_name] = clean_directory(novel_path / cache_dir_name)
+            if cache_results[cache_dir_name]["deleted_files"]:
+                logger.info("Cleaned cache directory")
+
+        total_deleted = (
+            version_result["deleted_files"]
+            + deleted_result["deleted_files"]
+            + sum(item["deleted_files"] for item in cache_results.values())
+        )
+        total_freed = (
+            version_result["freed_bytes"]
+            + deleted_result["freed_bytes"]
+            + sum(item["freed_bytes"] for item in cache_results.values())
+        )
+
         return APIResponse(
             ok=True,
             data={
                 "message": "缓存清理成功",
                 "novel_id": novel_id,
-                "cleaned_dirs": ["deleted", ".versions", ".cache", "temp", "tmp"]
+                "older_than_days": older_than_days,
+                "deleted_files": total_deleted,
+                "freed_bytes": total_freed,
+                "version_result": version_result,
+                "deleted_result": deleted_result,
+                "cache_results": cache_results,
+                "cleaned_dirs": ["deleted", ".versions", ".autosave_backups", ".cache", "temp", "tmp"]
             }
         )
     except HTTPException as e:
@@ -292,7 +348,7 @@ async def delete_outline(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="无效的文件路径"
             )
-        
+
         # 验证小说存在
         config = file_service.get_novel_config(novel_id)
         if not config:
@@ -300,19 +356,19 @@ async def delete_outline(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="小说不存在"
             )
-        
+
         # 构建完整路径
         full_path = f"outlines/{outline_path}"
-        
+
         # 使用 file_service 删除文件
         success = file_service.delete_file(novel_id, full_path)
-        
+
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="大纲文件不存在或删除失败"
             )
-        
+
         return APIResponse(
             ok=True,
             data={

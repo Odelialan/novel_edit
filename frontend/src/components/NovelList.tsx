@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Card, Button, Space, Input, Modal, Form, message, Typography, Tag, Popconfirm } from 'antd'
+import { Card, Button, Space, Input, Modal, Form, Typography, Tag, Popconfirm, App } from 'antd'
 import { BookOutlined, PlusOutlined, EditOutlined, DeleteOutlined, EyeOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 
@@ -28,6 +28,7 @@ export default function NovelList({ onSelectNovel, onCreateNovel }: NovelListPro
   const [isCreateModalVisible, setIsCreateModalVisible] = useState(false)
   const [createForm] = Form.useForm()
   const { token } = useAuthStore()
+  const { message } = App.useApp()
 
   useEffect(() => {
     loadNovels()
@@ -41,7 +42,7 @@ export default function NovelList({ onSelectNovel, onCreateNovel }: NovelListPro
           'Authorization': `Bearer ${token}`
         }
       })
-      
+
       if (response.ok) {
         const result = await response.json()
         if (result.ok) {
@@ -127,8 +128,8 @@ export default function NovelList({ onSelectNovel, onCreateNovel }: NovelListPro
   }
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <div className="flex justify-between items-center mb-6">
+    <div className="max-w-6xl mx-auto mobile-page-container">
+      <div className="flex justify-between items-center mb-6 mobile-stack-header">
         <Title level={3} className="!mb-0">
           <BookOutlined className="mr-2" />
           我的小说
@@ -147,6 +148,7 @@ export default function NovelList({ onSelectNovel, onCreateNovel }: NovelListPro
           placeholder="搜索小说标题或别名..."
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
+          className="mobile-full-width-search"
           style={{ maxWidth: 400 }}
         />
       </div>
@@ -189,7 +191,7 @@ export default function NovelList({ onSelectNovel, onCreateNovel }: NovelListPro
                 <Title level={4} className="mb-2 line-clamp-2">
                   {novel.title || novel.slug}
                 </Title>
-                
+
                 <div className="mb-3">
                   <Tag color="blue">{novel.slug}</Tag>
                   {novel.meta?.genre && (
@@ -295,4 +297,4 @@ export default function NovelList({ onSelectNovel, onCreateNovel }: NovelListPro
       </Modal>
     </div>
   )
-} 
+}

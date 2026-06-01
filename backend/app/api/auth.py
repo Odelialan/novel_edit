@@ -1,26 +1,64 @@
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, status, Depends, Header
 from app.models import (
-    APIResponse, UserSetup, UserLogin, Token, UserInfo, ChangePassword
+    APIResponse, UserSetup, UserLogin, Token, UserInfo, ChangePassword, AdminGrantRequest
 )
-from app.auth import auth_service, get_current_user
+from app.auth import auth_service, get_current_user, get_current_admin
 
 router = APIRouter()
 
-@router.post("/setup", response_model=APIResponse)
-async def setup_user(user_data: UserSetup):
-    """初始化用户（仅在空仓库时允许）"""
+@router.post("/admin/setup", response_model=APIResponse)
+async def setup_user(user_data: UserSetup, x_admin_setup_token: str = Header(default="")):
+    """管理员初始化（仅后端持有令牌时允许）"""
     try:
+        auth_service.verify_admin_setup_token(x_admin_setup_token)
         auth_service.setup_user(user_data.email, user_data.password)
         return APIResponse(ok=True, data={"message": "用户初始化成功"})
     except HTTPException as e:
         return APIResponse(
-            ok=False, 
+            ok=False,
             error={"code": str(e.status_code), "msg": e.detail}
         )
     except Exception as e:
         return APIResponse(
             ok=False,
             error={"code": "500", "msg": f"初始化失败: {str(e)}"}
+        )
+
+@router.post("/register", response_model=APIResponse)
+async def register_user(user_data: UserSetup):
+    """注册普通用户（初始化后可用）"""
+    try:
+        auth_service.register_user(user_data.email, user_data.password)
+        return APIResponse(ok=True, data={"message": "注册成功，请登录"})
+    except HTTPException as e:
+        return APIResponse(
+            ok=False,
+            error={"code": str(e.status_code), "msg": e.detail}
+        )
+    except Exception as e:
+        return APIResponse(
+            ok=False,
+            error={"code": "500", "msg": f"注册失败: {str(e)}"}
+        )
+
+@router.post("/admin/grant", response_model=APIResponse)
+async def grant_admin(
+    grant_data: AdminGrantRequest,
+    current_user: dict = Depends(get_current_admin),
+):
+    """授予管理员权限（仅管理员可操作）"""
+    try:
+        auth_service.grant_admin_by_email(grant_data.email)
+        return APIResponse(ok=True, data={"message": "管理员权限授予成功"})
+    except HTTPException as e:
+        return APIResponse(
+            ok=False,
+            error={"code": str(e.status_code), "msg": e.detail}
+        )
+    except Exception as e:
+        return APIResponse(
+            ok=False,
+            error={"code": "500", "msg": f"管理员授权失败: {str(e)}"}
         )
 
 @router.post("/login", response_model=APIResponse)
@@ -33,13 +71,13 @@ async def login(user_data: UserLogin):
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="邮箱或密码错误"
             )
-        
+
         access_token = auth_service.create_access_token(
-            data={"user_id": user["user_id"], "email": user["email"]}
+            data={"user_id": user["user_id"], "email": user["email"], "is_admin": user["is_admin"]}
         )
-        
+
         return APIResponse(
-            ok=True, 
+            ok=True,
             data={
                 "token": access_token,
                 "token_type": "bearer",
@@ -67,12 +105,13 @@ async def get_me(current_user: dict = Depends(get_current_user)):
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="用户不存在"
             )
-        
+
         return APIResponse(
             ok=True,
             data={
                 "email": user_info.email,
-                "created_at": user_info.created_at.isoformat()
+                "created_at": user_info.created_at.isoformat(),
+                "is_admin": bool(current_user.get("is_admin", False)),
             }
         )
     except HTTPException as e:
@@ -98,13 +137,13 @@ async def change_password(
             password_data.old_password,
             password_data.new_password
         )
-        
+
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="原密码错误"
             )
-        
+
         return APIResponse(ok=True, data={"message": "密码修改成功"})
     except HTTPException as e:
         return APIResponse(
@@ -123,6 +162,6 @@ async def reset_password():
     # 本地重置流程：生成一次性token写入secrets/
     # 实际实现中可以生成一个临时token文件，用户需要到服务器上手动确认
     return APIResponse(
-        ok=True, 
+        ok=True,
         data={"message": "密码重置功能需要服务器管理员手动操作"}
-    ) 
+    )

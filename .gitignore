@@ -1,71 +1,95 @@
-# 敏感信息文件
-AI_API_KEY.md
-*.env
+# Environment and secrets
 .env
+.env.*
+!.env.example
+AI_API_KEY.md
+**/AI_API_KEY.md
 secrets/
 **/secrets/
 **/ai_keys.json
 **/users.json
+*.pem
+*.key
 
-# 日志文件
-logs/
-**/logs/
-*.log
-
-# 已创作的小说内容（保留AI提示词）
-novel_repo/novel001/
-novel_repo/novel002/
-novel_repo/测试文档/
-novel_repo/产品功能需求.md
-novel_repo/产品需求.md
-
-# 虚拟环境
-venv/
-env/
-ENV/
-.venv/
-
-# Node.js
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Next.js build files
-.next/
-frontend/.next/
-
-# Python
+# Python runtime and build output
 __pycache__/
 **/__pycache__/
 *.py[cod]
 *$py.class
-*.so
-.Python
+.pytest_cache/
+backend/.pytest_cache/
+venv/
+.venv/
+env/
+ENV/
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
+.eggs/
+wheels/
 
-# IDE
+# Node and Next.js output
+node_modules/
+**/node_modules/
+.next/
+frontend/.next/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime databases and logs
+*.db
+*.sqlite
+*.sqlite3
+novel_platform.db
+backend/novel_platform.db
+logs/
+**/logs/
+*.log
+
+# Generated user content and large local materials
+/backup/
+/资料/
+/backend/novel_repo/
+/novel_repo/user_data/
+/novel_repo/ai-inspiration/
+/novel_repo/deleted/
+/novel_repo/*_novel/
+/novel_repo/[0-9][0-9][0-9]_*/
+/novel_repo/*.md
+/novel_repo/global_writing_goals.json
+wordflower_prompts_*.md
+wordflower_prompts_*.json
+
+# Keep runtime prompt library and default config
+!/novel_repo/
+!/novel_repo/ai_prompts/
+!/novel_repo/ai_prompts/**
+!/novel_repo/global_config.json
+!/novel_repo/ai_character_prompts.json
+/novel_repo/ai_prompts/__pycache__/
+/novel_repo/ai_prompts/**/*.pyc
+
+# Documentation and tests excluded from release upload
+docs/
+backend/tests/
+test_*.py
+*_test.py
+debug_*.py
+extract_quotes.py
+
+# Local IDE and tool config
+.cursor/
 .vscode/
 .idea/
+mcp/
 *.swp
 *.swo
 *~
 
-# 操作系统
+# OS files
 .DS_Store
 .DS_Store?
 ._*
@@ -74,38 +98,9 @@ wheels/
 ehthumbs.db
 Thumbs.db
 
-# 测试文件
-test_*.py
-*_test.py
-debug_*.py
-extract_quotes.py
-test_polish.py
-test_real_ai.py
-
-# 临时文件
+# Temporary files
 *.tmp
 *.temp
 *.bak
 *.backup
-
-# Docker
-.dockerignore
-
-# 说明文档（保留README.md）
-PowerShell使用说明.md
-AI提示词保存问题修复报告.md
-项目目录结构说明.md
-
-# 资料文件夹
-资料/
-
-# 案例文件
-案例1.txt
-第一章-东皇钟*
-女主角.json
-
-# MCP相关文件
-mcp/
-
-# 其他临时文件
 *.md.bak

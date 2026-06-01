@@ -1,7 +1,6 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from enum import Enum
 
 # 通用响应模型
 class APIResponse(BaseModel):
@@ -12,6 +11,9 @@ class APIResponse(BaseModel):
 # 认证相关模型
 class UserSetup(BaseModel):
     password: str
+    email: EmailStr
+
+class AdminGrantRequest(BaseModel):
     email: EmailStr
 
 class UserLogin(BaseModel):
@@ -55,11 +57,14 @@ class ChapterCreate(BaseModel):
     title: str
     order: int
     content: str
+    file_format: Optional[str] = 'txt'  # 支持 'txt' 或 'md'
 
 class ChapterUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
     order: Optional[int] = None
+    file_format: Optional[str] = None  # 支持 'txt' 或 'md'
+    autosave: Optional[bool] = False
 
 class ChapterInfo(BaseModel):
     id: str
@@ -87,6 +92,16 @@ class CharacterCreate(BaseModel):
     # 结构化设定（可选，包含：身份职业/家庭关系/早年经历/观念信仰/优点/缺点/成就/社会阶层/习惯嗜好等）
     profile: Optional[Dict[str, Any]] = None
 
+    @field_validator("age", mode="before")
+    @classmethod
+    def normalize_age(cls, value):
+        if value is None or value == "":
+            return None
+        if isinstance(value, str):
+            digits = "".join(ch for ch in value if ch.isdigit())
+            return int(digits) if digits else None
+        return value
+
 class CharacterInfo(BaseModel):
     id: str
     name: str
@@ -108,15 +123,40 @@ class CharacterInfo(BaseModel):
 # AI相关模型
 class AIExpandRequest(BaseModel):
     novel_id: str
-    prompt_template: str
+    prompt_template: Optional[str] = None
     input_summary: str
     style: Optional[str] = "default"
     max_tokens: int = 1000
+    other_input: Optional[str] = ""
 
 class AIPolishRequest(BaseModel):
     text: str
     preserve_content: bool = True
     style: Optional[str] = "default"
+    novel_id: Optional[str] = None
+    mode: Optional[str] = "paragraph"
+    other_input: Optional[str] = ""
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def normalize_polish_mode(cls, value):
+        if value is None or value == "":
+            return "paragraph"
+
+        normalized = str(value).strip().lower().replace("-", "_")
+        aliases = {
+            "sentence": "sentence",
+            "paragraph": "paragraph",
+            "full": "full_text",
+            "fulltext": "full_text",
+            "full_text": "full_text",
+            "full_novel": "full_text",
+            "chapter": "full_text",
+            "document": "full_text",
+        }
+        if normalized not in aliases:
+            raise ValueError("润色模式无效")
+        return aliases[normalized]
 
 class AISummarizeRequest(BaseModel):
     text: str
@@ -144,7 +184,7 @@ class SyncPushRequest(BaseModel):
     novel_id: str
     path: str
     content: str
-    timestamp: datetime
+    timestamp: str  # 改为字符串类型，支持ISO格式时间戳
 
 class SyncPullResponse(BaseModel):
     novel_id: str
@@ -154,27 +194,5 @@ class VersionInfo(BaseModel):
     version_id: str
     timestamp: datetime
     file_path: str
-    
+
 # 隧道相关模型
-class TunnelProvider(str, Enum):
-    ngrok = "ngrok"
-    tailscale = "tailscale" 
-    cloudflared = "cloudflared"
-
-class TunnelStartRequest(BaseModel):
-    provider: TunnelProvider = TunnelProvider.ngrok
-
-class TunnelResponse(BaseModel):
-    public_url: str
-    provider: str
-    status: str
-
-# 工具相关模型
-class ReformatRequest(BaseModel):
-    text: str
-    novel_id: Optional[str] = None
-
-class ReformatResponse(BaseModel):
-    changed: bool
-    formatted_text: str
-    diff: Optional[str] = None 

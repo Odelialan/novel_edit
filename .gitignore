@@ -54,6 +54,7 @@ logs/
 /资料/
 /backend/novel_repo/
 /novel_repo/user_data/
+/novel_repo/users/
 /novel_repo/ai-inspiration/
 /novel_repo/deleted/
 /novel_repo/*_novel/
@@ -63,7 +64,7 @@ logs/
 wordflower_prompts_*.md
 wordflower_prompts_*.json
 
-# Keep runtime prompt library and default config
+# Keep root repository config only
 !/novel_repo/
 !/novel_repo/ai_prompts/
 !/novel_repo/ai_prompts/**
@@ -79,6 +80,8 @@ test_*.py
 *_test.py
 debug_*.py
 extract_quotes.py
+deploy/
+backend/scripts/__pycache__/
 
 # Local IDE and tool config
 .cursor/

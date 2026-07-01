@@ -43,7 +43,22 @@ class SQLiteUserStore:
                 )
                 """
             )
+            self._ensure_profile_columns(conn)
             conn.commit()
+
+    def _ensure_profile_columns(self, conn: sqlite3.Connection) -> None:
+        existing_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+        profile_columns = {
+            "nickname": "TEXT NOT NULL DEFAULT ''",
+            "avatar_url": "TEXT NOT NULL DEFAULT ''",
+            "bio": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column_name, column_definition in profile_columns.items():
+            if column_name not in existing_columns:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {column_name} {column_definition}")
 
     def _users_count(self) -> int:
         with self._connect() as conn:
@@ -119,7 +134,11 @@ class SQLiteUserStore:
     def get_user_by_email(self, email: str) -> Optional[dict]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, email, password_hash, created_at, is_admin FROM users WHERE email = ?",
+                """
+                SELECT id, email, password_hash, created_at, is_admin, nickname, avatar_url, bio
+                FROM users
+                WHERE email = ?
+                """,
                 (email,),
             ).fetchone()
         if not row:
@@ -130,12 +149,19 @@ class SQLiteUserStore:
             "password_hash": row["password_hash"],
             "created_at": row["created_at"],
             "is_admin": bool(row["is_admin"]),
+            "nickname": row["nickname"] or "",
+            "avatar_url": row["avatar_url"] or "",
+            "bio": row["bio"] or "",
         }
 
     def get_user_by_id(self, user_id: str) -> Optional[dict]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, email, password_hash, created_at, is_admin FROM users WHERE id = ?",
+                """
+                SELECT id, email, password_hash, created_at, is_admin, nickname, avatar_url, bio
+                FROM users
+                WHERE id = ?
+                """,
                 (user_id,),
             ).fetchone()
         if not row:
@@ -146,7 +172,46 @@ class SQLiteUserStore:
             "password_hash": row["password_hash"],
             "created_at": row["created_at"],
             "is_admin": bool(row["is_admin"]),
+            "nickname": row["nickname"] or "",
+            "avatar_url": row["avatar_url"] or "",
+            "bio": row["bio"] or "",
         }
+
+    def list_users(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, email, created_at, is_admin, nickname, avatar_url, bio
+                FROM users
+                ORDER BY created_at ASC
+                """
+            ).fetchall()
+
+        return [
+            {
+                "user_id": row["id"],
+                "email": row["email"],
+                "created_at": row["created_at"],
+                "is_admin": bool(row["is_admin"]),
+                "nickname": row["nickname"] or "",
+                "avatar_url": row["avatar_url"] or "",
+                "bio": row["bio"] or "",
+            }
+            for row in rows
+        ]
+
+    def update_profile(self, user_id: str, nickname: str, avatar_url: str, bio: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE users
+                SET nickname = ?, avatar_url = ?, bio = ?
+                WHERE id = ?
+                """,
+                (nickname, avatar_url, bio, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
 
     def update_password_hash(self, user_id: str, new_hash: str) -> bool:
         with self._connect() as conn:

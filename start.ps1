@@ -34,7 +34,7 @@ Notes:
 # Ensure we're in the project root directory
 $scriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ((Get-Location).Path -ne $scriptPath) {
-    Write-Host "⚠ Warning: Script should be run from project root directory" -ForegroundColor Yellow
+    Write-Host "[WARN] Script should be run from project root directory" -ForegroundColor Yellow
     Write-Host "Current directory: $(Get-Location)" -ForegroundColor White
     Write-Host "Script location: $scriptPath" -ForegroundColor White
     Write-Host "Changing to project root directory..." -ForegroundColor Yellow
@@ -45,8 +45,52 @@ if ((Get-Location).Path -ne $scriptPath) {
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
+# Shells opened by long-running Windows processes can inherit a stale PATH.
+# Merge persisted PATH entries and add standard Node.js install locations.
+function Add-PathEntry {
+    param([string]$PathEntry)
+
+    if ([string]::IsNullOrWhiteSpace($PathEntry)) {
+        return
+    }
+
+    $normalizedEntry = $PathEntry.Trim().TrimEnd('\')
+    $pathEntryExists = @($env:Path -split ';' | Where-Object {
+        $_.Trim().TrimEnd('\') -ieq $normalizedEntry
+    }).Count -gt 0
+
+    if (-not $pathEntryExists) {
+        if ([string]::IsNullOrWhiteSpace($env:Path)) {
+            $env:Path = $PathEntry
+        } else {
+            $env:Path = "$env:Path;$PathEntry"
+        }
+    }
+}
+
+$persistedPaths = @(
+    [Environment]::GetEnvironmentVariable("Path", "Machine"),
+    [Environment]::GetEnvironmentVariable("Path", "User")
+)
+foreach ($persistedPath in $persistedPaths) {
+    foreach ($pathEntry in @($persistedPath -split ';')) {
+        Add-PathEntry $pathEntry
+    }
+}
+
+$nodeInstallDirectories = @(
+    (Join-Path $env:ProgramFiles "nodejs"),
+    (Join-Path ${env:ProgramFiles(x86)} "nodejs")
+)
+foreach ($nodeInstallDirectory in $nodeInstallDirectories) {
+    if (Test-Path (Join-Path $nodeInstallDirectory "node.exe")) {
+        Add-PathEntry $nodeInstallDirectory
+    }
+}
+
 # Set environment variables for proper novel_repo path
-$env:NOVEL_REPO_PATH = "../novel_repo"
+$repoPath = Join-Path $scriptPath "novel_repo"
+$env:NOVEL_REPO_PATH = $repoPath
 
 Write-Host "================================================" -ForegroundColor Green
 Write-Host "          Novel Edit System Launcher" -ForegroundColor Green
@@ -61,12 +105,12 @@ Write-Host "PowerShell Version: $PSVersion" -ForegroundColor Yellow
 try {
     $pythonVersion = python --version 2>&1
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "✓ Python installed: $pythonVersion" -ForegroundColor Green
+        Write-Host "[OK] Python installed: $pythonVersion" -ForegroundColor Green
     } else {
         throw "Python not installed"
     }
 } catch {
-    Write-Host "✗ Error: Python not found, please install Python 3.10+" -ForegroundColor Red
+    Write-Host "[ERROR] Python not found, please install Python 3.10+" -ForegroundColor Red
     Write-Host "Download: https://www.python.org/downloads/" -ForegroundColor Yellow
     Read-Host "Press any key to exit"
     exit 1
@@ -76,12 +120,12 @@ try {
 try {
     $nodeVersion = node --version 2>&1
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "✓ Node.js installed: $nodeVersion" -ForegroundColor Green
+        Write-Host "[OK] Node.js installed: $nodeVersion" -ForegroundColor Green
     } else {
         throw "Node.js not installed"
     }
 } catch {
-    Write-Host "✗ Error: Node.js not found, please install Node.js 18+" -ForegroundColor Red
+    Write-Host "[ERROR] Node.js not found, please install Node.js 22+" -ForegroundColor Red
     Write-Host "Download: https://nodejs.org/" -ForegroundColor Yellow
     Read-Host "Press any key to exit"
     exit 1
@@ -92,21 +136,21 @@ $useDocker = $true
 try {
     $dockerVersion = docker --version 2>&1
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "✓ Docker installed: $dockerVersion" -ForegroundColor Green
+        Write-Host "[OK] Docker installed: $dockerVersion" -ForegroundColor Green
 
         # Check if Docker is running
         $dockerInfo = docker info 2>&1
         if ($LASTEXITCODE -eq 0) {
-            Write-Host "✓ Docker service is running" -ForegroundColor Green
+            Write-Host "[OK] Docker service is running" -ForegroundColor Green
         } else {
-            Write-Host "⚠ Docker installed but service not running, switching to local mode" -ForegroundColor Yellow
+            Write-Host "[WARN] Docker installed but service not running, switching to local mode" -ForegroundColor Yellow
             $useDocker = $false
         }
     } else {
         throw "Docker not installed"
     }
 } catch {
-    Write-Host "⚠ Docker not found, will use local development mode" -ForegroundColor Yellow
+    Write-Host "[WARN] Docker not found, will use local development mode" -ForegroundColor Yellow
     $useDocker = $false
 }
 
@@ -125,7 +169,7 @@ if ($useDocker) {
     docker-compose build
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "✗ Docker build failed, switching to local mode" -ForegroundColor Red
+        Write-Host "[ERROR] Docker build failed, switching to local mode" -ForegroundColor Red
         $useDocker = $false
     } else {
         Write-Host ""
@@ -163,7 +207,7 @@ if ($useDocker) {
             Read-Host "Press any key to exit"
             exit 0
         } else {
-            Write-Host "✗ Docker startup failed, switching to local mode" -ForegroundColor Red
+            Write-Host "[ERROR] Docker startup failed, switching to local mode" -ForegroundColor Red
             $useDocker = $false
         }
     }
@@ -189,7 +233,7 @@ if (-not $useDocker) {
 
     # Check if backend directory exists
     if (-not (Test-Path "backend")) {
-        Write-Host "✗ Error: Backend directory not found!" -ForegroundColor Red
+        Write-Host "[ERROR] Backend directory not found!" -ForegroundColor Red
         Write-Host "Please ensure you're running this script from the project root directory." -ForegroundColor Yellow
         Read-Host "Press any key to exit"
         exit 1
@@ -205,14 +249,20 @@ if (-not $useDocker) {
 
         Write-Host "Activating virtual environment..." -ForegroundColor Yellow
         & "venv\Scripts\Activate.ps1"
+    }
 
-        Write-Host "Installing backend dependencies..." -ForegroundColor Yellow
-        pip install -r backend\requirements.txt
+    Write-Host "Installing backend dependencies..." -ForegroundColor Yellow
+    python -m pip install -r backend\requirements.txt
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[ERROR] Backend dependency installation failed!" -ForegroundColor Red
+        Read-Host "Press any key to exit"
+        exit 1
     }
 
     # Start backend service
     Write-Host "Starting backend service..." -ForegroundColor Yellow
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; .\venv\Scripts\Activate.ps1; cd backend; python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload" -WindowStyle Normal
+    $backendCommand = "cd '$PWD'; `$env:NOVEL_REPO_PATH = '$repoPath'; .\venv\Scripts\Activate.ps1; cd backend; python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    Start-Process powershell -ArgumentList "-NoExit", "-Command", $backendCommand -WindowStyle Normal
 
     # Wait for backend to start
     Write-Host "Waiting for backend service to start..." -ForegroundColor Yellow
@@ -223,7 +273,7 @@ if (-not $useDocker) {
 
     # Check if frontend directory exists
     if (-not (Test-Path "frontend")) {
-        Write-Host "✗ Error: Frontend directory not found!" -ForegroundColor Red
+        Write-Host "[ERROR] Frontend directory not found!" -ForegroundColor Red
         Write-Host "Please ensure you're running this script from the project root directory." -ForegroundColor Yellow
         Read-Host "Press any key to exit"
         exit 1

@@ -53,6 +53,8 @@ class AuthService:
             email=email,
             password_hash=self.get_password_hash(password),
         )
+        if created:
+            file_service.ensure_user_repo_structure("admin", email=email, is_admin=True)
         return created
 
     def verify_admin_setup_token(self, token: str) -> None:
@@ -85,6 +87,7 @@ class AuthService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="该邮箱已被注册"
             )
+        file_service.ensure_user_repo_structure(user_id, email=email, is_admin=False)
         return True
 
     def authenticate_user(self, email: str, password: str) -> Optional[dict]:
@@ -94,13 +97,46 @@ class AuthService:
             return None
 
         if self.verify_password(password, user["password_hash"]):
+            file_service.ensure_user_repo_structure(
+                user["user_id"],
+                email=user["email"],
+                is_admin=bool(user["is_admin"]),
+            )
             return {
                 "user_id": user["user_id"],
                 "email": user["email"],
                 "created_at": user["created_at"],
                 "is_admin": user["is_admin"],
+                "nickname": user.get("nickname", ""),
+                "avatar_url": user.get("avatar_url", ""),
+                "bio": user.get("bio", ""),
             }
         return None
+
+    def hydrate_token_payload(self, payload: dict) -> Optional[dict]:
+        if not payload:
+            return None
+
+        user = None
+        user_id = payload.get("user_id")
+        if user_id:
+            user = self.user_store.get_user_by_id(user_id)
+        if not user and payload.get("email"):
+            user = self.user_store.get_user_by_email(payload.get("email"))
+        if not user:
+            return None
+
+        hydrated = payload.copy()
+        hydrated.update({
+            "user_id": user["user_id"],
+            "email": user["email"],
+            "created_at": user["created_at"],
+            "is_admin": bool(user["is_admin"]),
+            "nickname": user.get("nickname", ""),
+            "avatar_url": user.get("avatar_url", ""),
+            "bio": user.get("bio", ""),
+        })
+        return hydrated
 
     def grant_admin_by_email(self, email: str) -> bool:
         """授予用户管理员权限"""
@@ -145,6 +181,18 @@ class AuthService:
             new_hash=self.get_password_hash(new_password),
         )
 
+    def update_profile(self, user_id: str, nickname: str, avatar_url: str, bio: str) -> bool:
+        """更新个人资料"""
+        user = self.user_store.get_user_by_id(user_id)
+        if not user:
+            return False
+        return self.user_store.update_profile(
+            user_id=user_id,
+            nickname=nickname,
+            avatar_url=avatar_url,
+            bio=bio,
+        )
+
     def get_user_info(self, user_id: str) -> Optional[UserInfo]:
         """获取用户信息"""
         user = self.user_store.get_user_by_id(user_id)
@@ -152,8 +200,13 @@ class AuthService:
             return None
 
         return UserInfo(
+            user_id=user["user_id"],
             email=user["email"],
-            created_at=datetime.fromisoformat(user["created_at"])
+            created_at=datetime.fromisoformat(user["created_at"]),
+            is_admin=bool(user["is_admin"]),
+            nickname=user.get("nickname", ""),
+            avatar_url=user.get("avatar_url", ""),
+            bio=user.get("bio", ""),
         )
 
 # 创建认证服务实例
@@ -169,6 +222,9 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 
     token = credentials.credentials
     payload = auth_service.verify_token(token)
+    if payload is None:
+        raise credentials_exception
+    payload = auth_service.hydrate_token_payload(payload)
     if payload is None:
         raise credentials_exception
 

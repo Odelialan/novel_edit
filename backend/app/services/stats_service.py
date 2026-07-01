@@ -6,6 +6,8 @@ from typing import Dict, List, Optional, Set
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.services.file_service import file_service
+from app.services.writing_activity_service import WritingActivityService
+from app.services.writing_snapshot_service import WritingSnapshotService
 from app.utils.safe_io import PathTraversalError, atomic_write_json, safe_resolve
 
 
@@ -45,6 +47,15 @@ class StatsService:
         if not text:
             return 0
         return len(re.sub(r"\s+", "", text))
+
+    def _chapter_stats_key(self, original_file: str) -> str:
+        """Keep chapter identity stable when only its title/filename changes."""
+        normalized = str(original_file or "").replace("\\", "/")
+        name = Path(normalized).name
+        match = re.match(r"^(\d+)(?:[_\.\s]|$)", name)
+        if match:
+            return f"chapters/order:{int(match.group(1))}"
+        return normalized
 
     def _parse_snapshot_timestamp(self, value: str) -> Optional[datetime]:
         if not value:
@@ -119,6 +130,15 @@ class StatsService:
         except (PathTraversalError, FileNotFoundError, OSError, UnicodeDecodeError):
             return None
 
+    def _read_snapshot_modified_at(self, versions_path: Path, snapshot_file: str) -> Optional[datetime]:
+        if not snapshot_file:
+            return None
+        try:
+            snapshot_path = safe_resolve(versions_path, snapshot_file, must_exist=True)
+            return datetime.fromtimestamp(snapshot_path.stat().st_mtime, self._stats_timezone())
+        except (PathTraversalError, FileNotFoundError, OSError):
+            return None
+
     def _read_version_events(self, novel_id: str) -> List[dict]:
         try:
             versions_path = safe_resolve(self.file_service.novel_repo_path, novel_id, ".versions", must_exist=True)
@@ -126,9 +146,12 @@ class StatsService:
             return []
 
         events: List[dict] = []
+        seen_version_ids: Set[str] = set()
         for meta_file in versions_path.glob("*.json"):
             meta = self._read_json_file(meta_file)
             if not meta:
+                continue
+            if meta.get("version_type") == "autosave":
                 continue
 
             original_file = str(meta.get("original_file") or "")
@@ -138,20 +161,109 @@ class StatsService:
 
             timestamp = str(meta.get("timestamp") or "")
             occurred_at = self._parse_snapshot_timestamp(timestamp)
-            word_count = self._read_snapshot_word_count(versions_path, str(meta.get("snapshot_file") or ""))
+            snapshot_file = str(meta.get("snapshot_file") or "")
+            word_count = self._read_snapshot_word_count(versions_path, snapshot_file)
+            snapshot_modified_at = self._read_snapshot_modified_at(versions_path, snapshot_file)
             if not occurred_at or word_count is None:
                 continue
 
+            track_for_stats = meta.get("track_for_stats", True) is not False
+            if (
+                not track_for_stats
+                and meta.get("version_type") == "baseline"
+                and snapshot_modified_at
+                and snapshot_modified_at.date() == occurred_at.date()
+            ):
+                track_for_stats = True
+
+            version_id = str(meta.get("version_id") or meta_file.stem)
+            seen_version_ids.add(version_id)
             events.append({
                 "occurred_at": occurred_at,
                 "timestamp": timestamp,
-                "version_id": str(meta.get("version_id") or meta_file.stem),
-                "chapter": normalized_original,
+                "version_id": version_id,
+                "chapter": self._chapter_stats_key(normalized_original),
+                "original_file": normalized_original,
                 "word_count": word_count,
+                "track_for_stats": track_for_stats,
             })
 
+        try:
+            backups_path = safe_resolve(versions_path.parent, ".autosave_backups", must_exist=True)
+        except (PathTraversalError, FileNotFoundError):
+            backups_path = None
+        if backups_path:
+            for backup_file in backups_path.glob("*.json"):
+                backup = self._read_json_file(backup_file)
+                if not backup:
+                    continue
+                normalized_original = str(backup.get("original_file") or "").replace("\\", "/")
+                if not normalized_original.startswith("chapters/"):
+                    continue
+                for version in backup.get("versions") or []:
+                    if not isinstance(version, dict):
+                        continue
+                    version_id = str(version.get("version_id") or "")
+                    timestamp = str(version.get("timestamp") or "")
+                    content = version.get("content")
+                    occurred_at = self._parse_snapshot_timestamp(timestamp)
+                    if not version_id or version_id in seen_version_ids or not occurred_at or not isinstance(content, str):
+                        continue
+                    seen_version_ids.add(version_id)
+                    events.append({
+                        "occurred_at": occurred_at,
+                        "timestamp": timestamp,
+                        "version_id": version_id,
+                        "chapter": self._chapter_stats_key(normalized_original),
+                        "original_file": normalized_original,
+                        "word_count": self._count_words(content),
+                        "track_for_stats": True,
+                    })
+
         events.sort(key=lambda item: (item["occurred_at"], item["version_id"]))
+        previous_words_by_chapter: Dict[str, int] = {}
+        for event in events:
+            previous_words = previous_words_by_chapter.get(event["chapter"], 0)
+            event["word_delta"] = event["word_count"] - previous_words
+            previous_words_by_chapter[event["chapter"]] = event["word_count"]
         return events
+
+    def _read_chapter_activity_counts(self, novel_id: str, date_window: Set[str]) -> Dict[str, int]:
+        touched: Dict[str, Set[str]] = {date_str: set() for date_str in date_window}
+        try:
+            novel_path = safe_resolve(self.file_service.novel_repo_path, novel_id, must_exist=True)
+            versions_path = safe_resolve(novel_path, ".versions", must_exist=True)
+        except (PathTraversalError, FileNotFoundError):
+            return {}
+
+        for meta_file in versions_path.glob("*.json"):
+            meta = self._read_json_file(meta_file)
+            if not meta:
+                continue
+            occurred_at = self._parse_snapshot_timestamp(str(meta.get("timestamp") or ""))
+            original_file = str(meta.get("original_file") or "").replace("\\", "/")
+            if not occurred_at or not original_file.startswith("chapters/"):
+                continue
+            date_str = occurred_at.strftime("%Y-%m-%d")
+            if date_str in touched:
+                touched[date_str].add(self._chapter_stats_key(original_file))
+
+        try:
+            chapters_path = safe_resolve(novel_path, "chapters", must_exist=True)
+        except (PathTraversalError, FileNotFoundError):
+            chapters_path = None
+        if chapters_path:
+            for pattern in ("*.md", "*.txt"):
+                for chapter_path in chapters_path.glob(pattern):
+                    try:
+                        modified_at = datetime.fromtimestamp(chapter_path.stat().st_mtime, self._stats_timezone())
+                    except OSError:
+                        continue
+                    date_str = modified_at.strftime("%Y-%m-%d")
+                    if date_str in touched:
+                        touched[date_str].add(self._chapter_stats_key(f"chapters/{chapter_path.name}"))
+
+        return {date_str: len(chapters) for date_str, chapters in touched.items() if chapters}
 
     def _totals_at_boundaries(self, events: List[dict], boundaries: List[datetime]) -> Dict[datetime, Dict[str, int]]:
         totals: Dict[datetime, Dict[str, int]] = {}
@@ -167,6 +279,22 @@ class StatsService:
 
         return totals
 
+    def _current_chapter_words(self, novel_id: str) -> Dict[str, int]:
+        current: Dict[str, int] = {}
+        try:
+            novel_path = safe_resolve(self.file_service.novel_repo_path, novel_id, must_exist=True)
+            chapters_path = safe_resolve(novel_path, "chapters", must_exist=True)
+        except (PathTraversalError, FileNotFoundError):
+            return current
+        for pattern in ("*.md", "*.txt"):
+            for chapter_path in chapters_path.glob(pattern):
+                try:
+                    key = self._chapter_stats_key(f"chapters/{chapter_path.name}")
+                    current[key] = self._count_words(chapter_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    continue
+        return current
+
     def _rebuild_daily_stats_from_versions(self, novel_id: str, dates: List[str]) -> Dict[str, dict]:
         events = self._read_version_events(novel_id)
         if not events or not dates:
@@ -179,24 +307,50 @@ class StatsService:
         boundaries = sorted({boundary for boundary_pair in boundaries_by_date.values() for boundary in boundary_pair})
         totals = self._totals_at_boundaries(events, boundaries)
         rebuilt: Dict[str, dict] = {}
+        today_str = self._today().strftime("%Y-%m-%d")
 
         for date_str in dates:
             start_boundary, end_boundary = boundaries_by_date[date_str]
 
             current_by_chapter = totals.get(end_boundary, {})
             previous_by_chapter = totals.get(start_boundary, {})
+            if date_str == today_str:
+                live_chapters = self._current_chapter_words(novel_id)
+                if live_chapters:
+                    current_by_chapter = live_chapters
             current_total = sum(current_by_chapter.values())
             previous_total = sum(previous_by_chapter.values())
-            net_delta = current_total - previous_total
+            excluded_by_chapter: Dict[str, int] = {}
+            for event in events:
+                if event["occurred_at"] < start_boundary:
+                    continue
+                if event["occurred_at"] >= end_boundary:
+                    break
+                if not event["track_for_stats"]:
+                    chapter = event["chapter"]
+                    excluded_by_chapter[chapter] = excluded_by_chapter.get(chapter, 0) + event["word_delta"]
+
+            chapter_deltas = {
+                chapter: current_by_chapter.get(chapter, 0)
+                - previous_by_chapter.get(chapter, 0)
+                - excluded_by_chapter.get(chapter, 0)
+                for chapter in set(current_by_chapter) | set(previous_by_chapter) | set(excluded_by_chapter)
+            }
+            net_delta = sum(chapter_deltas.values())
             increased_chapters = len([
                 chapter
-                for chapter, current_words in current_by_chapter.items()
-                if current_words > previous_by_chapter.get(chapter, 0)
+                for chapter, delta in chapter_deltas.items()
+                if delta > 0
             ])
+            has_tracked_events = any(
+                event["track_for_stats"]
+                and start_boundary <= event["occurred_at"] < end_boundary
+                for event in events
+            )
 
             rebuilt[date_str] = {
                 "date": date_str,
-                "word_count": max(net_delta, 0),
+                "word_count": net_delta,
                 "chapters_updated": increased_chapters if net_delta > 0 else 0,
                 "writing_time": 0,
                 "source": "versions",
@@ -206,6 +360,7 @@ class StatsService:
                 "boundary_hour": self.DAILY_BOUNDARY_HOUR,
                 "period_start": start_boundary.isoformat(),
                 "period_end": end_boundary.isoformat(),
+                "_has_tracked_events": has_tracked_events,
             }
 
         return rebuilt
@@ -213,16 +368,21 @@ class StatsService:
     def get_daily_stats(self, novel_id: str, days: int = 30) -> List[dict]:
         """Return daily writing stats.
 
-        Primary source: .versions snapshots. The daily word count is the net
-        increase of total novel words during the natural day in
-        WRITING_STATS_TIMEZONE. Dates without snapshot coverage fall back to
-        legacy stats/*.json.
+        Complete midnight snapshots finalize historical dates. During the
+        current day, append-only activity events are combined with any legacy
+        stats recorded before activity logging began. Version snapshots and
+        legacy stats remain recovery sources when activity data is absent.
         """
         try:
             dates = self._date_window(days)
             date_window = set(dates)
             recorded = self._read_recorded_daily_stats(novel_id, date_window)
             rebuilt = self._rebuild_daily_stats_from_versions(novel_id, dates)
+            activity_counts = self._read_chapter_activity_counts(novel_id, date_window)
+            config = self.file_service.ensure_novel_uuid(novel_id)
+            activity_service = WritingActivityService(self.file_service)
+            snapshot_service = WritingSnapshotService(self.file_service)
+            today_str = self._today().strftime("%Y-%m-%d")
 
             stats: List[dict] = []
             for date_str in dates:
@@ -230,10 +390,39 @@ class StatsService:
                 if date_str in recorded:
                     stat.update(recorded[date_str])
                     stat["source"] = "recorded"
-                if date_str in rebuilt:
+                    if date_str in activity_counts:
+                        stat["chapters_updated"] = activity_counts[date_str]
+                rebuilt_stat = rebuilt.get(date_str)
+                activity_stat = (
+                    activity_service.aggregate(config["novel_uuid"], date_str)
+                    if config
+                    else None
+                )
+                if activity_stat:
+                    if date_str in recorded:
+                        recorded_words = int(stat.get("word_count", 0) or 0)
+                        recorded_chapters = int(stat.get("chapters_updated", 0) or 0)
+                        writing_time = int(stat.get("writing_time", 0) or 0)
+                        stat.update(activity_stat)
+                        stat["word_count"] = recorded_words + activity_stat["word_count"]
+                        stat["net_word_delta"] = stat["word_count"]
+                        stat["chapters_updated"] = max(recorded_chapters, activity_stat["chapters_updated"])
+                        stat["writing_time"] = writing_time
+                        stat["source"] = "recorded_plus_activity"
+                    else:
+                        stat.update(activity_stat)
+                elif rebuilt_stat and (
+                    date_str not in recorded
+                    or rebuilt_stat.get("_has_tracked_events", False)
+                ):
                     writing_time = stat.get("writing_time", 0)
-                    stat.update(rebuilt[date_str])
+                    stat.update(rebuilt_stat)
                     stat["writing_time"] = writing_time
+                stat.pop("_has_tracked_events", None)
+                if date_str < today_str and config:
+                    finalized = snapshot_service.get_novel_daily_delta(config["novel_uuid"], date_str)
+                    if finalized:
+                        stat.update(finalized)
                 stats.append(stat)
 
             return stats
@@ -243,8 +432,8 @@ class StatsService:
     def update_daily_stats(self, novel_id: str, word_count: int, chapters_updated: int = 0, writing_time: int = 0):
         """Append a legacy daily stat entry.
 
-        Calendar reads prefer .versions-derived stats. This method is kept for
-        compatibility with older API calls and dates that have no snapshots.
+        This method is kept for compatibility with older API calls and dates
+        that have no activity events or complete midnight snapshots.
         """
         try:
             stats_path = safe_resolve(self.file_service.novel_repo_path, novel_id, "stats")

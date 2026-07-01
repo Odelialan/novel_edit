@@ -11,6 +11,7 @@ from app.services.ai_service import ai_service
 from app.services.file_service import file_service
 from app.services.prompt_config_service import prompt_config_service
 from app.services.prompt_library_service import prompt_library_service
+from app.services.truth_state_service import truth_state_service
 from app.utils.safe_io import atomic_write_json, atomic_write_text, safe_resolve
 
 logger = logging.getLogger(__name__)
@@ -26,16 +27,18 @@ class LongformService:
         "recent_chapters": 7000,
         "summaries": 7000,
         "memories": 7000,
+        "truth": 9000,
         "current_content": 5000,
     }
 
-    DEFAULT_CONTEXT_BUDGET = 24000
+    DEFAULT_CONTEXT_BUDGET = 28000
     CONTEXT_PRIORITY_BUDGETS = [
         ("NOVEL_INFO", 1800),
-        ("OUTLINE_CONTEXT", 6500),
-        ("CHARACTER_CONTEXT", 5000),
-        ("RECENT_CHAPTERS", 6000),
-        ("SUMMARY_CONTEXT", 2500),
+        ("TRUTH_CONTEXT", 5000),
+        ("OUTLINE_CONTEXT", 5500),
+        ("CHARACTER_CONTEXT", 4000),
+        ("RECENT_CHAPTERS", 5500),
+        ("SUMMARY_CONTEXT", 3000),
         ("MEMORY_CONTEXT", 2200),
     ]
 
@@ -216,6 +219,12 @@ class LongformService:
                 chunks.append(f"### {path.stem}\n{content}")
         return self._truncate("\n\n".join(chunks), self.TEXT_LIMITS["memories"]) or "暂无结构化记忆。"
 
+    def _collect_truth(self, novel_id: str) -> str:
+        return self._truncate(
+            truth_state_service.collect_context(novel_id),
+            self.TEXT_LIMITS["truth"],
+        )
+
     def _apply_context_budget(
         self,
         context: Dict[str, str],
@@ -262,6 +271,7 @@ class LongformService:
         novel_path = self._novel_path(novel_id)
         context = {
             "NOVEL_INFO": self._collect_novel_info(novel_path),
+            "TRUTH_CONTEXT": self._collect_truth(novel_id),
             "OUTLINE_CONTEXT": self._collect_outlines(novel_path),
             "CHARACTER_CONTEXT": self._collect_characters(novel_path),
             "RECENT_CHAPTERS": self._collect_recent_chapters(novel_path, current_order),
@@ -463,6 +473,17 @@ class LongformService:
 
         summary_rel = str(summary_path.relative_to(file_service.novel_repo_path))
         memory_rel = str(memory_path.relative_to(file_service.novel_repo_path))
+        truth_summary_rel = truth_state_service.append_chapter_summary(
+            novel_id,
+            chapter_order=order,
+            chapter_title=title,
+            commit_id=commit_id,
+            content_hash=content_hash,
+            content_units=fulfillment_result.get("content_units", 0),
+            summary=summary_preview,
+            created_at=created_at,
+            novel_path=novel_path,
+        )
         accepted_events = [
             {
                 "type": "chapter_draft_accepted",
@@ -475,6 +496,7 @@ class LongformService:
         state_deltas = [
             {"target": "summaries", "operation": "upsert", "path": summary_rel},
             {"target": "memories", "operation": "upsert", "path": memory_rel},
+            {"target": "truth.chapter_summaries", "operation": "upsert", "path": truth_summary_rel},
         ]
         return {"accepted_events": accepted_events, "state_deltas": state_deltas}
 
@@ -550,6 +572,8 @@ class LongformService:
         template = self._load_prompt(prompt_type)
         context = self.build_context(novel_id, current_order=current_order)
         prompt = self._replace(template, {**context, **values})
+        if "{TRUTH_CONTEXT}" not in template:
+            prompt = f"# 长期事实状态\n{context['TRUTH_CONTEXT']}\n\n{prompt}"
         if values.get("CHAPTER_CONTRACT") and "{CHAPTER_CONTRACT}" not in template:
             prompt = f"{prompt}\n\n# 写前合同\n{values['CHAPTER_CONTRACT']}"
 
@@ -564,8 +588,15 @@ class LongformService:
         novel_path = self._novel_path(novel_id)
         memories_dir = safe_resolve(novel_path, "memories")
         memories_dir.mkdir(exist_ok=True)
-        path = safe_resolve(memories_dir, f"{int(chapter_order):03d}_chapter_memory.json")
-        atomic_write_text(path, content.strip() + "\n")
+        cleaned = content.strip()
+        try:
+            payload = json.loads(cleaned)
+        except json.JSONDecodeError:
+            path = safe_resolve(memories_dir, f"{int(chapter_order):03d}_chapter_memory.md")
+            atomic_write_text(path, cleaned + "\n")
+        else:
+            path = safe_resolve(memories_dir, f"{int(chapter_order):03d}_chapter_memory.json")
+            atomic_write_json(path, payload)
         return str(path.relative_to(file_service.novel_repo_path))
 
 

@@ -114,6 +114,7 @@ export default function WritingCalendar({ novelId }: WritingCalendarProps) {
         <Badge
           key="words"
           count={stats.word_count.toLocaleString()}
+          overflowCount={Number.MAX_SAFE_INTEGER}
           style={{ backgroundColor: '#52c41a' }}
           title={`${stats.word_count} 字`}
         />

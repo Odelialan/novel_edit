@@ -1,6 +1,6 @@
 'use client'
 
-import { ChangeEvent, MouseEvent, useEffect, useMemo, useRef, useState, useCallback } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { Empty } from 'antd'
 
 type MarkdownRichEditorProps = {
@@ -34,8 +34,124 @@ const serializeTableRow = (cells: string[]) => `| ${cells.map(cell => cell.repla
 
 const makeSeparator = (columnCount: number) => `| ${Array.from({ length: columnCount }, () => '---').join(' | ')} |`
 
+const TABLE_WIDTHS_COMMENT = 'novel-edit-table-widths'
+const TABLE_WIDTHS_COMMENT_RE = new RegExp(`^\\s*<!--\\s*${TABLE_WIDTHS_COMMENT}:\\s*([0-9,\\s]+)\\s*-->\\s*$`, 'i')
+const TABLE_COLUMN_MIN_WIDTH = 48
+const TABLE_COLUMN_MAX_WIDTH = 500
+const TABLE_CELL_HORIZONTAL_PADDING = 24
+
+const clampColumnWidth = (width: number) => {
+  if (!Number.isFinite(width)) return TABLE_COLUMN_MIN_WIDTH
+  return Math.max(TABLE_COLUMN_MIN_WIDTH, Math.min(TABLE_COLUMN_MAX_WIDTH, Math.round(width)))
+}
+
+const parseTableWidthsComment = (line: string): number[] | null => {
+  const match = line.match(TABLE_WIDTHS_COMMENT_RE)
+  if (!match) return null
+  const widths = match[1]
+    .split(',')
+    .map(item => Number.parseInt(item.trim(), 10))
+    .filter(width => Number.isFinite(width))
+    .map(clampColumnWidth)
+  return widths.length > 0 ? widths : null
+}
+
+const serializeTableWidthsComment = (widths: number[]) => (
+  `<!-- ${TABLE_WIDTHS_COMMENT}: ${widths.map(clampColumnWidth).join(',')} -->`
+)
+
+const isTableStart = (lines: string[], index: number) => (
+  index + 1 < lines.length &&
+  looksLikeTableRow(lines[index]) &&
+  isTableSeparator(lines[index + 1])
+)
+
+const normalizeRowLength = (cells: string[], columnCount: number) => (
+  Array.from({ length: columnCount }, (_, index) => cells[index] || '')
+)
+
+const estimateTextWidth = (text: string, isHeader = false) => {
+  const trimmed = text.replace(/\s+/g, ' ').trim()
+  if (!trimmed) return 0
+
+  let width = 0
+  for (const char of trimmed) {
+    if (/[\u3400-\u9fff\uf900-\ufaff]/.test(char)) width += 15
+    else if (/[A-Z]/.test(char)) width += 9
+    else if (/[a-z0-9]/.test(char)) width += 8
+    else if (/\s/.test(char)) width += 4
+    else width += 10
+  }
+
+  return width + TABLE_CELL_HORIZONTAL_PADDING + (isHeader ? 8 : 0)
+}
+
+const estimateColumnWidths = (header: string[], rows: string[][], columnCount: number) => (
+  Array.from({ length: columnCount }, (_, columnIndex) => {
+    const headerWidth = estimateTextWidth(header[columnIndex] || '', true)
+    const bodyWidth = rows.reduce(
+      (maxWidth, row) => Math.max(maxWidth, estimateTextWidth(row[columnIndex] || '')),
+      0
+    )
+    return clampColumnWidth(Math.max(headerWidth, bodyWidth, TABLE_COLUMN_MIN_WIDTH))
+  })
+)
+
+const normalizeColumnWidths = (widths: number[] | undefined, columnCount: number, fallbackWidths: number[]) => (
+  Array.from({ length: columnCount }, (_, index) => clampColumnWidth(widths?.[index] ?? fallbackWidths[index] ?? TABLE_COLUMN_MIN_WIDTH))
+)
+
+const fitColumnWidthsToContainer = (widths: number[], containerWidth: number | null) => {
+  if (!containerWidth || containerWidth <= 0) return widths
+
+  const availableWidth = Math.max(TABLE_COLUMN_MIN_WIDTH, Math.floor(containerWidth) - 2)
+  const totalWidth = widths.reduce((sum, width) => sum + width, 0)
+  if (totalWidth <= availableWidth) return widths
+
+  const shrinkable = widths.map(width => Math.max(0, width - TABLE_COLUMN_MIN_WIDTH))
+  const totalShrinkable = shrinkable.reduce((sum, width) => sum + width, 0)
+  if (totalShrinkable <= 0) return widths
+
+  const overflow = totalWidth - availableWidth
+  const fitted = widths.map((width, index) => {
+    const shrink = overflow * (shrinkable[index] / totalShrinkable)
+    return Math.max(TABLE_COLUMN_MIN_WIDTH, Math.floor(width - shrink))
+  })
+
+  let fittedTotal = fitted.reduce((sum, width) => sum + width, 0)
+  let index = fitted.length - 1
+  while (fittedTotal > availableWidth && index >= 0) {
+    const canShrink = fitted[index] - TABLE_COLUMN_MIN_WIDTH
+    if (canShrink > 0) {
+      const shrink = Math.min(canShrink, fittedTotal - availableWidth)
+      fitted[index] -= shrink
+      fittedTotal -= shrink
+    }
+    index -= 1
+  }
+
+  return fitted
+}
+
+const serializeTableBlockLines = (
+  header: string[],
+  rows: string[][],
+  columnCount: number,
+  columnWidths?: number[]
+) => {
+  const nextLines: string[] = []
+  if (columnWidths?.length) {
+    const fallbackWidths = estimateColumnWidths(header, rows, columnCount)
+    nextLines.push(serializeTableWidthsComment(normalizeColumnWidths(columnWidths, columnCount, fallbackWidths)))
+  }
+  nextLines.push(serializeTableRow(normalizeRowLength(header, columnCount)))
+  nextLines.push(makeSeparator(columnCount))
+  rows.forEach(row => nextLines.push(serializeTableRow(normalizeRowLength(row, columnCount))))
+  return nextLines
+}
+
 type TextBlock = { type: 'text', start: number, end: number, lines: string[] }
-type TableBlock = { type: 'table', start: number, end: number, lines: string[], header: string[], separator: string[], rows: string[][] }
+type TableBlock = { type: 'table', start: number, end: number, lines: string[], header: string[], separator: string[], rows: string[][], columnWidths?: number[] }
 type Block = TextBlock | TableBlock
 
 const parseBlocks = (markdown: string): Block[] => {
@@ -44,14 +160,15 @@ const parseBlocks = (markdown: string): Block[] => {
   let index = 0
 
   while (index < lines.length) {
-    if (
-      index + 1 < lines.length &&
-      looksLikeTableRow(lines[index]) &&
-      isTableSeparator(lines[index + 1])
-    ) {
-      const start = index
-      const tableLines = [lines[index], lines[index + 1]]
-      index += 2
+    const widthComment = parseTableWidthsComment(lines[index])
+    const tableStart = widthComment && isTableStart(lines, index + 1)
+      ? index + 1
+      : (isTableStart(lines, index) ? index : -1)
+
+    if (tableStart >= 0) {
+      const start = widthComment ? index : tableStart
+      const tableLines = [lines[tableStart], lines[tableStart + 1]]
+      index = tableStart + 2
       while (index < lines.length && looksLikeTableRow(lines[index])) {
         tableLines.push(lines[index])
         index += 1
@@ -64,6 +181,7 @@ const parseBlocks = (markdown: string): Block[] => {
         header: splitTableRow(tableLines[0]),
         separator: splitTableRow(tableLines[1]),
         rows: tableLines.slice(2).map(splitTableRow),
+        columnWidths: widthComment || undefined,
       })
       continue
     }
@@ -72,11 +190,8 @@ const parseBlocks = (markdown: string): Block[] => {
     const textLines: string[] = []
     while (
       index < lines.length &&
-      !(
-        index + 1 < lines.length &&
-        looksLikeTableRow(lines[index]) &&
-        isTableSeparator(lines[index + 1])
-      )
+      !isTableStart(lines, index) &&
+      !(parseTableWidthsComment(lines[index]) && isTableStart(lines, index + 1))
     ) {
       textLines.push(lines[index])
       index += 1
@@ -220,7 +335,7 @@ function TextEditorBlock({ value, onChange, readOnly, headingIdPrefix, startLine
     const md = el2md(ref.current)
     lastMd.current = md
     onChange(md)
-  }, [onChange])
+  }, [headingIdPrefix, onChange, startLineIndex])
 
   const handleCompositionStart = useCallback(() => { isComposing.current = true }, [])
   const handleCompositionEnd = useCallback(() => {
@@ -249,24 +364,105 @@ function TextEditorBlock({ value, onChange, readOnly, headingIdPrefix, startLine
   )
 }
 
-export default function MarkdownRichEditor({ value, onChange, readOnly = false, headingIdPrefix }: MarkdownRichEditorProps) {
-  const blocks = useMemo(() => parseBlocks(value), [value])
-  const [columnWidths, setColumnWidths] = useState<Record<string, number[]>>({})
+// Auto-resize textarea that grows with content without scrollbars
+function AutoResizeTextarea({ className, value, onChange, readOnly, resizeKey }: {
+  className: string
+  value: string
+  onChange?: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
+  readOnly?: boolean
+  resizeKey?: string | number
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const resize = useCallback(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = el.scrollHeight + 'px'
+  }, [])
+  useLayoutEffect(() => { resize() }, [value, resizeKey, resize])
+  return (
+    <textarea
+      ref={ref}
+      className={className}
+      value={value}
+      onChange={onChange}
+      onInput={resize}
+      readOnly={readOnly}
+      rows={1}
+      style={{
+        overflow: 'hidden',
+        overflowWrap: 'anywhere',
+        resize: 'none',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+      }}
+    />
+  )
+}
 
-  const tableKey = (block: TableBlock, blockIndex: number) => `${block.start}-${block.end}-${blockIndex}`
+function TableEditorBlock({ value, block, onChange, readOnly }: {
+  value: string
+  block: TableBlock
+  onChange: (value: string) => void
+  readOnly?: boolean
+}) {
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const [containerWidth, setContainerWidth] = useState<number | null>(null)
+  const [liveWidths, setLiveWidths] = useState<number[] | null>(null)
 
-  const updateTextBlock = (block: TextBlock, nextValue: string) => {
-    onChange(replaceBlock(value, block, normalizeLineEndings(nextValue).split('\n')))
-  }
+  const columnCount = useMemo(
+    () => Math.max(block.header.length, block.separator.length, ...block.rows.map(row => row.length)),
+    [block.header, block.rows, block.separator]
+  )
+  const autoWidths = useMemo(
+    () => estimateColumnWidths(block.header, block.rows, columnCount),
+    [block.header, block.rows, columnCount]
+  )
+  const persistedWidths = useMemo(
+    () => block.columnWidths ? normalizeColumnWidths(block.columnWidths, columnCount, autoWidths) : null,
+    [autoWidths, block.columnWidths, columnCount]
+  )
+  const desiredWidths = liveWidths || persistedWidths || autoWidths
+  const displayWidths = useMemo(
+    () => fitColumnWidthsToContainer(desiredWidths, containerWidth),
+    [containerWidth, desiredWidths]
+  )
+  const tableWidth = displayWidths.reduce((sum, width) => sum + width, 0)
+  const tableSignature = `${block.start}:${block.end}:${block.lines.join('\n')}:${block.columnWidths?.join(',') || ''}`
 
-  const updateTableCell = (block: TableBlock, rowIndex: number, columnIndex: number, nextValue: string, isHeader = false) => {
+  useEffect(() => {
+    setLiveWidths(null)
+  }, [tableSignature])
+
+  useLayoutEffect(() => {
+    const element = wrapperRef.current
+    if (!element) return
+
+    const updateWidth = () => setContainerWidth(element.clientWidth)
+    updateWidth()
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateWidth)
+      return () => window.removeEventListener('resize', updateWidth)
+    }
+
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const replaceCurrentTable = useCallback((nextLines: string[]) => {
+    onChange(replaceBlock(value, block, nextLines))
+  }, [block, onChange, value])
+
+  const updateTableCell = useCallback((rowIndex: number, columnIndex: number, nextValue: string, isHeader = false) => {
     const header = [...block.header]
     const rows = block.rows.map(row => [...row])
-    const columnCount = Math.max(header.length, block.separator.length, ...rows.map(row => row.length), columnIndex + 1)
+    const nextColumnCount = Math.max(header.length, block.separator.length, ...rows.map(row => row.length), columnIndex + 1)
 
-    while (header.length < columnCount) header.push('')
+    while (header.length < nextColumnCount) header.push('')
     rows.forEach(row => {
-      while (row.length < columnCount) row.push('')
+      while (row.length < nextColumnCount) row.push('')
     })
 
     if (isHeader) {
@@ -275,53 +471,151 @@ export default function MarkdownRichEditor({ value, onChange, readOnly = false, 
       rows[rowIndex][columnIndex] = nextValue
     }
 
-    const nextLines = [
-      serializeTableRow(header),
-      makeSeparator(columnCount),
-      ...rows.map(row => serializeTableRow(row)),
-    ]
-    onChange(replaceBlock(value, block, nextLines))
-  }
+    const nextAutoWidths = estimateColumnWidths(header, rows, nextColumnCount)
+    const nextWidths = block.columnWidths
+      ? normalizeColumnWidths(block.columnWidths, nextColumnCount, nextAutoWidths)
+      : undefined
 
-  const addTableRow = (block: TableBlock) => {
-    const columnCount = Math.max(block.header.length, block.separator.length, ...block.rows.map(row => row.length))
-    const nextLines = [
-      serializeTableRow(block.header),
-      makeSeparator(columnCount),
-      ...block.rows.map(row => serializeTableRow(row)),
-      serializeTableRow(Array.from({ length: columnCount }, () => '')),
-    ]
-    onChange(replaceBlock(value, block, nextLines))
-  }
+    replaceCurrentTable(serializeTableBlockLines(header, rows, nextColumnCount, nextWidths))
+  }, [block, replaceCurrentTable])
 
-  const startColumnResize = (
-    event: MouseEvent<HTMLDivElement>,
-    key: string,
-    columnIndex: number,
-    currentWidths: number[]
-  ) => {
+  const addTableRow = useCallback(() => {
+    const rows = [
+      ...block.rows.map(row => [...row]),
+      Array.from({ length: columnCount }, () => ''),
+    ]
+    const nextWidths = block.columnWidths
+      ? normalizeColumnWidths(block.columnWidths, columnCount, autoWidths)
+      : undefined
+    replaceCurrentTable(serializeTableBlockLines(block.header, rows, columnCount, nextWidths))
+  }, [autoWidths, block, columnCount, replaceCurrentTable])
+
+  const updateTableWidths = useCallback((nextWidths: number[]) => {
+    const normalizedWidths = normalizeColumnWidths(nextWidths, columnCount, autoWidths)
+    replaceCurrentTable(serializeTableBlockLines(block.header, block.rows, columnCount, normalizedWidths))
+  }, [autoWidths, block.header, block.rows, columnCount, replaceCurrentTable])
+
+  const startColumnResize = useCallback((event: React.MouseEvent<HTMLDivElement>, columnIndex: number) => {
     if (readOnly) return
+
     event.preventDefault()
     event.stopPropagation()
+
     const startX = event.clientX
-    const startWidth = currentWidths[columnIndex] || 180
+    const startWidths = [...displayWidths]
+    const startWidth = startWidths[columnIndex] || TABLE_COLUMN_MIN_WIDTH
+    let latestWidths = startWidths
+    const previousCursor = document.body.style.cursor
+    const previousUserSelect = document.body.style.userSelect
 
-    const handleMove = (moveEvent: globalThis.MouseEvent) => {
-      const nextWidth = Math.max(80, startWidth + moveEvent.clientX - startX)
-      setColumnWidths(prev => {
-        const next = [...(prev[key] || currentWidths)]
-        next[columnIndex] = nextWidth
-        return { ...prev, [key]: next }
-      })
-    }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
 
-    const handleUp = () => {
+    function cleanup() {
+      document.body.style.cursor = previousCursor
+      document.body.style.userSelect = previousUserSelect
       document.removeEventListener('mousemove', handleMove)
       document.removeEventListener('mouseup', handleUp)
     }
 
+    function handleMove(moveEvent: globalThis.MouseEvent) {
+      const nextWidth = clampColumnWidth(startWidth + moveEvent.clientX - startX)
+      latestWidths = [...startWidths]
+      latestWidths[columnIndex] = nextWidth
+      setLiveWidths(latestWidths)
+    }
+
+    function handleUp() {
+      cleanup()
+      updateTableWidths(latestWidths)
+    }
+
     document.addEventListener('mousemove', handleMove)
     document.addEventListener('mouseup', handleUp)
+  }, [displayWidths, readOnly, updateTableWidths])
+
+  return (
+    <div ref={wrapperRef} className="my-5 rounded border border-slate-700">
+      <table
+        className="border-collapse bg-[#202327] text-slate-100"
+        style={{ tableLayout: 'fixed', width: tableWidth }}
+      >
+        <colgroup>
+          {displayWidths.map((width, columnIndex) => (
+            <col key={columnIndex} style={{ width }} />
+          ))}
+        </colgroup>
+        <thead>
+          <tr>
+            {Array.from({ length: columnCount }).map((_, columnIndex) => {
+              const width = displayWidths[columnIndex] || TABLE_COLUMN_MIN_WIDTH
+              return (
+                <th
+                  key={columnIndex}
+                  className="relative border border-slate-700 bg-[#273241] p-0 align-top"
+                  style={{ maxWidth: TABLE_COLUMN_MAX_WIDTH, width }}
+                >
+                  <AutoResizeTextarea
+                    className="block min-h-0 w-full min-w-0 border-0 bg-transparent px-3 py-2 font-semibold leading-6 text-sky-200 outline-none focus:bg-[#1b2b3a]"
+                    value={block.header[columnIndex] || ''}
+                    onChange={event => updateTableCell(0, columnIndex, event.target.value, true)}
+                    readOnly={readOnly}
+                    resizeKey={width}
+                  />
+                  {!readOnly && (
+                    <div
+                      className="absolute right-0 top-0 z-10 h-full w-2 cursor-col-resize border-r border-transparent hover:border-sky-400"
+                      onMouseDown={event => startColumnResize(event, columnIndex)}
+                      title="拖拽调整列宽"
+                    />
+                  )}
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {Array.from({ length: columnCount }).map((_, columnIndex) => {
+                const width = displayWidths[columnIndex] || TABLE_COLUMN_MIN_WIDTH
+                return (
+                  <td
+                    key={columnIndex}
+                    className="border border-slate-700 p-0 align-top"
+                    style={{ maxWidth: TABLE_COLUMN_MAX_WIDTH, width }}
+                  >
+                    <AutoResizeTextarea
+                      className="block min-h-0 w-full min-w-0 border-0 bg-transparent px-3 py-2 leading-6 text-slate-100 outline-none focus:bg-[#26313a]"
+                      value={row[columnIndex] || ''}
+                      onChange={event => updateTableCell(rowIndex, columnIndex, event.target.value)}
+                      readOnly={readOnly}
+                      resizeKey={width}
+                    />
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!readOnly && (
+        <button
+          type="button"
+          className="w-full border-t border-slate-700 bg-[#24282d] px-3 py-2 text-left text-xs text-sky-300 hover:bg-[#2b3138]"
+          onClick={addTableRow}
+        >
+          + 娣诲姞琛ㄦ牸琛?        </button>
+      )}
+    </div>
+  )
+}
+
+export default function MarkdownRichEditor({ value, onChange, readOnly = false, headingIdPrefix }: MarkdownRichEditorProps) {
+  const blocks = useMemo(() => parseBlocks(value), [value])
+
+  const updateTextBlock = (block: TextBlock, nextValue: string) => {
+    onChange(replaceBlock(value, block, normalizeLineEndings(nextValue).split('\n')))
   }
 
   if (!value.trim()) {
@@ -337,65 +631,14 @@ export default function MarkdownRichEditor({ value, onChange, readOnly = false, 
       <div className="mx-auto max-w-5xl space-y-3">
         {blocks.map((block, blockIndex) => {
           if (block.type === 'table') {
-            const columnCount = Math.max(block.header.length, block.separator.length, ...block.rows.map(row => row.length))
-            const key = tableKey(block, blockIndex)
-            const widths = columnWidths[key] || Array.from({ length: columnCount }, () => Math.max(160, Math.floor(900 / columnCount)))
             return (
-              <div key={blockIndex} className="my-5 overflow-x-auto rounded border border-slate-700">
-                <table className="border-collapse bg-[#202327] text-slate-100" style={{ tableLayout: 'fixed', width: widths.reduce((sum, width) => sum + width, 0) }}>
-                  <colgroup>
-                    {widths.map((width, columnIndex) => (
-                      <col key={columnIndex} style={{ width }} />
-                    ))}
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      {Array.from({ length: columnCount }).map((_, columnIndex) => (
-                        <th key={columnIndex} className="relative border border-slate-700 bg-[#273241] p-0 align-top">
-                          <textarea
-                            className="block min-h-11 w-full resize-y bg-transparent px-3 py-2 font-semibold text-sky-200 outline-none focus:bg-[#1b2b3a]"
-                            value={block.header[columnIndex] || ''}
-                            onChange={event => updateTableCell(block, 0, columnIndex, event.target.value, true)}
-                            readOnly={readOnly}
-                          />
-                          {!readOnly && columnIndex < columnCount - 1 && (
-                            <div
-                              className="absolute right-0 top-0 h-full w-2 cursor-col-resize border-r border-sky-500/0 hover:border-sky-400"
-                              onMouseDown={event => startColumnResize(event, key, columnIndex, widths)}
-                              title="拖拽调整列宽"
-                            />
-                          )}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.rows.map((row, rowIndex) => (
-                      <tr key={rowIndex}>
-                        {Array.from({ length: columnCount }).map((_, columnIndex) => (
-                          <td key={columnIndex} className="border border-slate-700 p-0 align-top">
-                            <textarea
-                              className="block min-h-12 w-full resize-y bg-transparent px-3 py-2 leading-6 text-slate-100 outline-none focus:bg-[#26313a]"
-                              value={row[columnIndex] || ''}
-                              onChange={event => updateTableCell(block, rowIndex, columnIndex, event.target.value)}
-                              readOnly={readOnly}
-                            />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    className="w-full border-t border-slate-700 bg-[#24282d] px-3 py-2 text-left text-xs text-sky-300 hover:bg-[#2b3138]"
-                    onClick={() => addTableRow(block)}
-                  >
-                    + 添加表格行
-                  </button>
-                )}
-              </div>
+              <TableEditorBlock
+                key={blockIndex}
+                value={value}
+                block={block}
+                onChange={onChange}
+                readOnly={readOnly}
+              />
             )
           }
 

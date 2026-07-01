@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.ai_context import get_current_user_with_ai_config
 from app.models import APIResponse
 from app.services.longform_service import longform_service
+from app.services.truth_state_service import truth_state_service
 
 router = APIRouter()
 
@@ -71,8 +72,73 @@ class ConsistencyCheckRequest(BaseModel):
     max_tokens: int = Field(default=4000, ge=512, le=16000)
 
 
+class TruthFileUpdateRequest(BaseModel):
+    data: Dict[str, Any]
+
+
 def _ok(result_text: str, **extra):
     return APIResponse(ok=True, data={"result_text": result_text, **extra})
+
+
+@router.get("/workspace/{novel_id}", response_model=APIResponse)
+async def get_workspace(
+    novel_id: str,
+    current_user: dict = Depends(get_current_user_with_ai_config),
+):
+    try:
+        return APIResponse(ok=True, data=truth_state_service.workspace(novel_id))
+    except FileNotFoundError:
+        return APIResponse(ok=False, error={"code": "404", "msg": "小说不存在"})
+    except Exception as exc:
+        return APIResponse(ok=False, error={"code": "500", "msg": f"读取长篇工作台失败: {exc}"})
+
+
+@router.post("/workspace/{novel_id}/initialize", response_model=APIResponse)
+async def initialize_workspace(
+    novel_id: str,
+    current_user: dict = Depends(get_current_user_with_ai_config),
+):
+    try:
+        truth_state_service.initialize(novel_id)
+        return APIResponse(ok=True, data=truth_state_service.workspace(novel_id))
+    except FileNotFoundError:
+        return APIResponse(ok=False, error={"code": "404", "msg": "小说不存在"})
+    except Exception as exc:
+        return APIResponse(ok=False, error={"code": "500", "msg": f"初始化事实文件失败: {exc}"})
+
+
+@router.get("/truth/{novel_id}/{truth_key}", response_model=APIResponse)
+async def get_truth_file(
+    novel_id: str,
+    truth_key: str,
+    current_user: dict = Depends(get_current_user_with_ai_config),
+):
+    try:
+        return APIResponse(ok=True, data={"truth_key": truth_key, "data": truth_state_service.read(novel_id, truth_key)})
+    except ValueError as exc:
+        return APIResponse(ok=False, error={"code": "400", "msg": str(exc)})
+    except FileNotFoundError:
+        return APIResponse(ok=False, error={"code": "404", "msg": "小说不存在"})
+    except Exception as exc:
+        return APIResponse(ok=False, error={"code": "500", "msg": f"读取事实文件失败: {exc}"})
+
+
+@router.put("/truth/{novel_id}/{truth_key}", response_model=APIResponse)
+async def update_truth_file(
+    novel_id: str,
+    truth_key: str,
+    request: TruthFileUpdateRequest,
+    current_user: dict = Depends(get_current_user_with_ai_config),
+):
+    try:
+        data = truth_state_service.write(novel_id, truth_key, request.data)
+        return APIResponse(ok=True, data={"truth_key": truth_key, "data": data})
+    except ValueError as exc:
+        return APIResponse(ok=False, error={"code": "400", "msg": str(exc)})
+    except FileNotFoundError:
+        return APIResponse(ok=False, error={"code": "404", "msg": "小说不存在"})
+    except Exception as exc:
+        return APIResponse(ok=False, error={"code": "500", "msg": f"保存事实文件失败: {exc}"})
 
 
 @router.post("/project-blueprint", response_model=APIResponse)

@@ -20,10 +20,17 @@ def parse_csv_env(name: str, default: list[str]) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class Settings:
     # 基础配置
     APP_NAME = "Novel Writing Platform"
-    VERSION = "3.0.0"
+    VERSION = "3.1.0"
     DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
     # 服务器配置
@@ -39,10 +46,16 @@ class Settings:
     # 文件存储配置（默认定位到项目根下的 novel_repo）
     # 获取项目根目录的绝对路径
     PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    NOVEL_REPO_PATH = os.getenv("NOVEL_REPO_PATH", os.path.join(PROJECT_ROOT, "novel_repo"))
+    _RAW_NOVEL_REPO_PATH = os.getenv("NOVEL_REPO_PATH")
+    NOVEL_REPO_PATH = _RAW_NOVEL_REPO_PATH or os.path.join(PROJECT_ROOT, "novel_repo")
+    if not os.path.isabs(NOVEL_REPO_PATH):
+        NOVEL_REPO_PATH = os.path.abspath(os.path.join(PROJECT_ROOT, NOVEL_REPO_PATH))
     SECRETS_PATH = os.getenv("SECRETS_PATH", "./secrets")
     LOGS_PATH = os.getenv("LOGS_PATH", "./logs")
     MAX_VERSIONS = int(os.getenv("MAX_VERSIONS", "100"))
+    CHAPTER_FILE_WATCHER_ENABLED = parse_bool_env("CHAPTER_FILE_WATCHER_ENABLED", True)
+    CHAPTER_FILE_WATCHER_POLL_INTERVAL = float(os.getenv("CHAPTER_FILE_WATCHER_POLL_INTERVAL", "1"))
+    CHAPTER_FILE_WATCHER_DEBOUNCE_SECONDS = float(os.getenv("CHAPTER_FILE_WATCHER_DEBOUNCE_SECONDS", "2"))
 
     # AI 配置
     AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")  # openai|gemini

@@ -1268,6 +1268,7 @@ export default function NovelDashboard({ novelId }: NovelDashboardProps) {
                 <div className="flex flex-col items-center gap-1">
                   <Badge
                     count={stats.word_count.toLocaleString()}
+                    overflowCount={Number.MAX_SAFE_INTEGER}
                     style={{ backgroundColor: '#52c41a' }}
                     title={`${stats.word_count} 字`}
                   />

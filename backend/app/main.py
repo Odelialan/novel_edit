@@ -6,6 +6,8 @@ import os
 import logging
 
 from app.config import settings
+from app.services.chapter_file_watcher import chapter_file_watcher
+from app.services.writing_snapshot_scheduler import writing_snapshot_scheduler
 from app.api import auth, novels, chapters, characters, ai, sync, utils, versions, timeline, stats, power, reminders, writing, character_design, inspiration_library, longform, config
 
 # 配置日志
@@ -63,6 +65,19 @@ app.include_router(writing.router, prefix="/api/writing", tags=["写作管理"])
 app.include_router(character_design.router, prefix="/api/character-design", tags=["角色设计"])
 app.include_router(inspiration_library.router, tags=["灵感库"])
 app.include_router(longform.router, prefix="/api/longform", tags=["长篇生成"])
+
+@app.on_event("startup")
+async def start_chapter_file_watcher():
+    if settings.CHAPTER_FILE_WATCHER_ENABLED:
+        chapter_file_watcher.start()
+    writing_snapshot_scheduler.start()
+
+
+@app.on_event("shutdown")
+async def stop_chapter_file_watcher():
+    chapter_file_watcher.stop()
+    writing_snapshot_scheduler.stop()
+
 
 @app.get("/")
 async def root():

@@ -12,6 +12,7 @@ const { Content } = Layout
 const { Title, Text } = Typography
 const { Option } = Select
 const AUTOSAVE_SETTINGS_KEY = 'novel-edit-autosave-settings-v3'
+const AUTOSAVE_INTERVAL_MINUTES = 30
 
 interface AutosaveSettings {
   enabled: boolean
@@ -77,9 +78,10 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
   const [mobileAiDrawerOpen, setMobileAiDrawerOpen] = useState(false)
   const chapterListWidthRef = useRef(300)
   const [autosaveEnabled, setAutosaveEnabled] = useState(true)
-  const [autosaveIntervalMinutes, setAutosaveIntervalMinutes] = useState(30)
+  const autosaveIntervalMinutes = AUTOSAVE_INTERVAL_MINUTES
   const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [lastAutosaveAt, setLastAutosaveAt] = useState<string | null>(null)
+  const [nextAutosaveAt, setNextAutosaveAt] = useState<string | null>(null)
   const currentChapterRef = useRef<Chapter | null>(null)
   const chapterContentRef = useRef('')
   const lastSavedSnapshotRef = useRef<{ chapterId: string; content: string } | null>(null)
@@ -124,6 +126,9 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
       : lastAutosaveAt
         ? `上次自动保存 ${new Date(lastAutosaveAt).toLocaleTimeString('zh-CN')}`
         : '尚未自动保存'
+  const nextAutosaveText = autosaveEnabled && nextAutosaveAt
+    ? `下次 ${new Date(nextAutosaveAt).toLocaleTimeString('zh-CN')}`
+    : ''
 
   useEffect(() => {
     currentChapterRef.current = currentChapter
@@ -140,11 +145,6 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
       const settings = JSON.parse(raw) as Partial<AutosaveSettings>
       if (typeof settings.enabled === 'boolean') {
         setAutosaveEnabled(settings.enabled)
-      }
-      if (typeof settings.intervalMinutes === 'number') {
-        setAutosaveIntervalMinutes(Math.max(1, Math.min(1440, settings.intervalMinutes)))
-      } else if (typeof settings.intervalSeconds === 'number') {
-        setAutosaveIntervalMinutes(Math.max(1, Math.min(1440, Math.ceil(settings.intervalSeconds / 60))))
       }
     } catch {}
   }, [])
@@ -345,26 +345,112 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
     return false
   }, [message, novelId, token])
 
+  const reloadCurrentChapter = useCallback(async () => {
+    const chapter = currentChapterRef.current
+    if (!chapter) return
+
+    try {
+      const response = await fetch(
+        `/api/novels/${encodeURIComponent(novelId)}/chapters/${encodeURIComponent(chapter.id)}?ts=${Date.now()}`,
+        { headers: { 'Authorization': `Bearer ${token}` } }
+      )
+      const result = await response.json()
+      if (!response.ok || !result.ok) {
+        message.error(result.error?.msg || '重新加载章节失败')
+        return
+      }
+
+      const restoredContent = result.data?.content || ''
+      const restoredChapter = {
+        ...chapter,
+        ...result.data,
+        updated_at: new Date().toISOString(),
+      }
+      setCurrentChapter(restoredChapter)
+      setChapterContent(restoredContent)
+      lastSavedSnapshotRef.current = { chapterId: restoredChapter.id, content: restoredContent }
+      setChapters((previous) => previous.map((item) => (
+        item.id === restoredChapter.id ? { ...item, ...restoredChapter } : item
+      )))
+    } catch {
+      message.error('重新加载章节失败')
+    }
+  }, [message, novelId, token])
+
   useEffect(() => {
-    if (!autosaveEnabled || !currentChapter?.id) return
+    if (!autosaveEnabled || !currentChapter?.id) {
+      setNextAutosaveAt(null)
+      return
+    }
 
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000
-    const timer = window.setInterval(async () => {
+    let timer: number | null = null
+    let deadline = 0
+    let disposed = false
+    let running = false
+
+    const scheduleNext = () => {
+      if (disposed) return
+      deadline = Date.now() + intervalMs
+      setNextAutosaveAt(new Date(deadline).toISOString())
+      timer = window.setTimeout(() => {
+        void runAutosave()
+      }, intervalMs)
+    }
+
+    const runAutosave = async () => {
+      if (disposed || running) return
+      if (timer !== null) {
+        window.clearTimeout(timer)
+        timer = null
+      }
+
       const chapter = currentChapterRef.current
-      if (!chapter || isAutosavingRef.current) return
+      if (!chapter || isAutosavingRef.current) {
+        scheduleNext()
+        return
+      }
 
       const content = chapterContentRef.current
       const lastSaved = lastSavedSnapshotRef.current
-      if (lastSaved?.chapterId === chapter.id && lastSaved.content === content) return
+      const hasChanges = lastSaved?.chapterId !== chapter.id || lastSaved.content !== content
 
-      isAutosavingRef.current = true
-      setAutosaveStatus('saving')
-      const saved = await saveChapter(content, { autosave: true, silent: true })
-      if (!saved) setAutosaveStatus('error')
-      isAutosavingRef.current = false
-    }, intervalMs)
+      if (hasChanges) {
+        running = true
+        isAutosavingRef.current = true
+        setAutosaveStatus('saving')
+        try {
+          const saved = await saveChapter(content, { autosave: true, silent: true })
+          if (!saved) setAutosaveStatus('error')
+        } finally {
+          running = false
+          isAutosavingRef.current = false
+        }
+      }
 
-    return () => window.clearInterval(timer)
+      scheduleNext()
+    }
+
+    const runIfOverdue = () => {
+      if (document.visibilityState === 'visible' && Date.now() >= deadline) {
+        void runAutosave()
+      }
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') runIfOverdue()
+    }
+
+    scheduleNext()
+    window.addEventListener('focus', runIfOverdue)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      disposed = true
+      if (timer !== null) window.clearTimeout(timer)
+      window.removeEventListener('focus', runIfOverdue)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   }, [autosaveEnabled, autosaveIntervalMinutes, currentChapter?.id, saveChapter])
 
   const deleteChapter = async (chapterId: string) => {
@@ -700,6 +786,7 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
       chapterContent={chapterContent}
       currentChapter={currentChapter}
       onAppendResult={(text) => setChapterContent(prev => prev + text)}
+      onVersionRestored={reloadCurrentChapter}
       editorApi={editorApi}
     />
   )
@@ -956,7 +1043,7 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
                       type={autosaveStatus === 'error' ? 'danger' : 'secondary'}
                       className="text-xs mobile-autosave-status"
                     >
-                      {autosaveStatusText}
+                      {autosaveStatusText}{nextAutosaveText ? ` · ${nextAutosaveText}` : ''}
                     </Text>
                     <Switch
                       size="small"
@@ -971,14 +1058,9 @@ export default function ChapterEditor({ novelId, novelTitle }: ChapterEditorProp
                       max={1440}
                       step={1}
                       value={autosaveIntervalMinutes}
-                      disabled={!autosaveEnabled}
+                      disabled
                       addonBefore={<CloudSyncOutlined />}
                       addonAfter="分钟"
-                      onChange={(value) => {
-                        if (typeof value === 'number') {
-                          setAutosaveIntervalMinutes(Math.max(1, Math.min(1440, value)))
-                        }
-                      }}
                       style={{ width: 142 }}
                     />
                   </Space>

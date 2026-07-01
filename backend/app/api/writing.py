@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status, Depends
 from app.models import APIResponse
-from app.auth import get_current_user
+from app.auth import auth_service, get_current_user
 from app.services.writing_service import writing_service
 
 router = APIRouter()
@@ -75,6 +75,21 @@ async def get_global_daily_stats(
         return APIResponse(
             ok=False,
             error={"code": "500", "msg": f"获取每日统计失败: {str(e)}"}
+        )
+
+@router.get("/global/ranking-summary", response_model=APIResponse)
+async def get_global_word_ranking_summary(
+    current_user: dict = Depends(get_current_user)
+):
+    """获取当前用户在所有用户中的今日/本周码字排行"""
+    try:
+        users = auth_service.user_store.list_users()
+        summary = writing_service.get_global_word_ranking_summary(current_user, users)
+        return APIResponse(ok=True, data={"summary": summary})
+    except Exception as e:
+        return APIResponse(
+            ok=False,
+            error={"code": "500", "msg": f"获取码字排行失败: {str(e)}"}
         )
 
 @router.get("/global/novels-progress", response_model=APIResponse)

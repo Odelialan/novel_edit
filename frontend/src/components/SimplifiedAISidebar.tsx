@@ -1,12 +1,13 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { Card, Tabs, App } from 'antd'
+import { Card, Select, App } from 'antd'
 import {
   ReadOutlined,
   ThunderboltOutlined,
   FileTextOutlined,
-  EditOutlined
+  EditOutlined,
+  HistoryOutlined
 } from '@ant-design/icons'
 import ChapterSummaryPanel from './ChapterSummaryPanel'
 import FullNovelSummaryPanel from './FullNovelSummaryPanel'
@@ -14,15 +15,20 @@ import AIPanel from './AIPanel'
 import AIParagraphExpandPanel from './AIParagraphExpandPanel'
 import AIRewritePanel from './AIRewritePanel'
 import LongformGeneratorPanel from './LongformGeneratorPanel'
+import RandomNamePanel from './RandomNamePanel'
+import VersionPanel from './VersionPanel'
 
 interface SimplifiedAISidebarProps {
   novelId: string
   chapterContent: string
   currentChapter?: {
+    id: string
     order: number
     title: string
+    updated_at?: string
   } | null
   onAppendResult?: (text: string) => void
+  onVersionRestored?: () => void | Promise<void>
   editorApi?: {
     getSelectedText: () => string
     replaceSelection: (text: string) => void
@@ -35,6 +41,7 @@ export default function SimplifiedAISidebar({
   chapterContent,
   currentChapter,
   onAppendResult,
+  onVersionRestored,
   editorApi
 }: SimplifiedAISidebarProps) {
   const [activeTab, setActiveTab] = useState('summary')
@@ -91,7 +98,39 @@ export default function SimplifiedAISidebar({
     }
   }
 
-  const tabItems = [
+  const sidebarItems = [
+    {
+      key: 'versions',
+      label: (
+        <span>
+          <HistoryOutlined className="mr-1" />
+          最近修改版本
+        </span>
+      ),
+      children: currentChapter ? (
+        <VersionPanel
+          novelId={novelId}
+          originalFile={`chapters/${currentChapter.id}`}
+          limit={20}
+          compact
+          refreshKey={currentChapter.updated_at}
+          onRestored={onVersionRestored}
+        />
+      ) : null
+    },
+    {
+      key: 'names',
+      label: '随机生成',
+      children: (
+        <RandomNamePanel
+          onInsert={(text) => {
+            const api = editorApi || getGlobalEditorApi()
+            if (api) api.insertAtCursor(text)
+            else onAppendResult?.(text)
+          }}
+        />
+      )
+    },
     {
       key: 'summary',
       label: (
@@ -203,6 +242,8 @@ export default function SimplifiedAISidebar({
     }
   ]
 
+  const activeItem = sidebarItems.find((item) => item.key === activeTab) || sidebarItems[0]
+
   return (
     <Card
       title={
@@ -212,19 +253,16 @@ export default function SimplifiedAISidebar({
         </div>
       }
       className="h-full"
-      styles={{ body: { height: 'calc(100% - 60px)', padding: 0, overflow: 'hidden' } }}
+      styles={{ body: { height: 'calc(100% - 60px)', padding: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column' } }}
     >
-      <div className="h-full overflow-y-auto" style={{ maxHeight: 'calc(100vh - 200px)' }}>
-        <Tabs
-          activeKey={activeTab}
-          onChange={setActiveTab}
-          destroyOnHidden
-          items={tabItems}
-          className="h-full"
-          tabPosition="top"
-          size="small"
-          style={{ height: '100%' }}
-        />
+      <Select
+        className="w-full shrink-0"
+        value={activeTab}
+        onChange={setActiveTab}
+        options={sidebarItems.map(({ key, label }) => ({ value: key, label }))}
+      />
+      <div className="mt-3 min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        {activeItem.children}
       </div>
     </Card>
   )

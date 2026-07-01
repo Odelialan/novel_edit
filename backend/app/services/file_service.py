@@ -3,6 +3,7 @@ import json
 import shutil
 import re
 import logging
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -20,7 +21,8 @@ from app.utils.safe_io import (
 )
 
 logger = logging.getLogger(__name__)
-AUTOSAVE_VERSION_LIMIT = 20
+VERSION_LIMIT_PER_FILE = 20
+AUTOSAVE_MIN_INTERVAL_SECONDS = 30 * 60
 LEGACY_DATA_OWNER_EMAIL = "lanhanyue1996@gmail.com"
 _active_user_id: ContextVar[Optional[str]] = ContextVar("active_file_user_id", default=None)
 _active_user_folder: ContextVar[Optional[str]] = ContextVar("active_file_user_folder", default=None)
@@ -68,6 +70,11 @@ class FileService:
                     logger.warning("Using fallback novel repository path")
 
         self.base_novel_repo_path = resolved.resolve()
+        self._version_snapshot_lock = threading.RLock()
+        self._versionless_write_lock = threading.RLock()
+        self._versionless_write_signatures: Dict[Path, tuple[int, int]] = {}
+        self._versionless_delete_lock = threading.RLock()
+        self._versionless_delete_paths: set[Path] = set()
 
         # 验证路径是否正确
         if not self.base_novel_repo_path.exists():
@@ -140,6 +147,15 @@ class FileService:
             _active_user_folder.reset(folder_token)
             _active_user_id.reset(id_token)
 
+    @contextmanager
+    def user_folder_scope(self, user_folder: str):
+        """Activate an existing user repository without creating or seeding it."""
+        folder_token = _active_user_folder.set(self._safe_user_folder_name(user_folder))
+        try:
+            yield
+        finally:
+            _active_user_folder.reset(folder_token)
+
     def ensure_user_repo_structure(self, user_id: str, email: str = "", is_admin: bool = False) -> Path:
         user_root_path = self.user_root_path(user_id, email)
         user_root_path.mkdir(parents=True, exist_ok=True)
@@ -177,8 +193,11 @@ class FileService:
                 self._copy_legacy_owner_data(user_repo_path)
                 legacy_data_copied = True
             self._copy_legacy_owner_settings(user_repo_path.parent, user_id)
-        elif not is_initialized:
-            self._copy_prompt_defaults(user_repo_path)
+        else:
+            prompt_defaults_copied = marker.get("prompt_defaults_owner_email") == LEGACY_DATA_OWNER_EMAIL
+            if not prompt_defaults_copied or not (user_repo_path / "ai_prompts").exists():
+                self._copy_prompt_defaults(user_repo_path)
+                marker["prompt_defaults_owner_email"] = LEGACY_DATA_OWNER_EMAIL
 
         try:
             atomic_write_json(
@@ -190,6 +209,7 @@ class FileService:
                     "initialized_at": datetime.utcnow().isoformat(),
                     "is_admin": bool(is_admin),
                     "legacy_data_owner_email": LEGACY_DATA_OWNER_EMAIL if legacy_data_copied else "",
+                    "prompt_defaults_owner_email": marker.get("prompt_defaults_owner_email", ""),
                 },
             )
         except Exception:
@@ -206,8 +226,29 @@ class FileService:
             return {}
 
     def _copy_prompt_defaults(self, user_repo_path: Path) -> None:
-        # Non-owner users use built-in default prompts until they save their own overrides.
-        return
+        owner_repo_path = self.user_repo_path(email=LEGACY_DATA_OWNER_EMAIL)
+        sources = [
+            "ai_prompts",
+            "ai_character_prompts.json",
+            "ai_prompt_overrides.json",
+        ]
+
+        for name in sources:
+            source = owner_repo_path / name
+            target = user_repo_path / name
+            if not source.exists() or target.exists():
+                continue
+            try:
+                if source.is_dir():
+                    shutil.copytree(
+                        source,
+                        target,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                    )
+                else:
+                    shutil.copy2(source, target)
+            except Exception:
+                logger.warning("Failed to seed user prompt default from %s", source, exc_info=True)
 
     def _copy_legacy_owner_data(self, user_repo_path: Path) -> None:
         for source in self.base_novel_repo_path.iterdir():
@@ -290,6 +331,7 @@ class FileService:
 
         # 创建小说配置文件
         novel_config = {
+            "novel_uuid": str(uuid.uuid4()),
             "title": title,
             "slug": slug,
             "meta": meta,
@@ -337,6 +379,20 @@ class FileService:
             with open(config_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except (PathTraversalError, FileNotFoundError, OSError, json.JSONDecodeError):
+            return None
+
+    def ensure_novel_uuid(self, novel_id: str) -> Optional[dict]:
+        config = self.get_novel_config(novel_id)
+        if not config:
+            return None
+        if config.get("novel_uuid"):
+            return config
+        config["novel_uuid"] = str(uuid.uuid4())
+        try:
+            config_path = safe_resolve(self.novel_repo_path, novel_id, "novel_config.json", must_exist=True)
+            atomic_write_json(config_path, config)
+            return config
+        except (PathTraversalError, FileNotFoundError, OSError, TypeError, ValueError):
             return None
 
     def update_novel_config(self, novel_id: str, config: dict) -> bool:
@@ -417,18 +473,101 @@ class FileService:
 
         try:
             # 写入章节内容
+            if version_type == "autosave":
+                return self.create_autosave_snapshot(novel_id, chapter_filename, content)
             atomic_write_text(chapter_path, content)
 
             # 创建版本快照
-            version_id = self.create_version_snapshot(novel_id, chapter_path, version_type=version_type)
-
-            return version_id
+            if version_type == "manual":
+                self._mark_versionless_write(chapter_path)
+                return "manual-save"
+            return self.create_version_snapshot(novel_id, chapter_path, version_type=version_type)
         except Exception as e:
             # 改进错误处理，记录具体错误信息
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"写入章节失败: novel_id={novel_id}, title={chapter_title}, error={str(e)}")
             return None
+
+    def _mark_versionless_write(self, chapter_path: Path) -> None:
+        try:
+            resolved = Path(chapter_path).resolve()
+            stat = resolved.stat()
+        except OSError:
+            return
+        with self._versionless_write_lock:
+            self._versionless_write_signatures[resolved] = (stat.st_mtime_ns, stat.st_size)
+
+    def consume_versionless_write(self, chapter_path: Path, signature: tuple[int, int]) -> bool:
+        resolved = Path(chapter_path).resolve()
+        with self._versionless_write_lock:
+            expected = self._versionless_write_signatures.pop(resolved, None)
+        return expected == signature
+
+    def _mark_versionless_delete(self, chapter_path: Path) -> None:
+        with self._versionless_delete_lock:
+            self._versionless_delete_paths.add(Path(chapter_path).resolve())
+
+    def consume_versionless_delete(self, chapter_path: Path) -> bool:
+        resolved = Path(chapter_path).resolve()
+        with self._versionless_delete_lock:
+            if resolved not in self._versionless_delete_paths:
+                return False
+            self._versionless_delete_paths.remove(resolved)
+            return True
+
+    def create_autosave_snapshot(
+        self,
+        novel_id: str,
+        chapter_filename: str,
+        content: str,
+        min_interval_seconds: int = AUTOSAVE_MIN_INTERVAL_SECONDS,
+    ) -> str:
+        """Save editor content into .versions without changing the chapter file."""
+        try:
+            novel_path = safe_resolve(self.novel_repo_path, novel_id, must_exist=True)
+            chapter_path = safe_resolve(novel_path, "chapters", chapter_filename, must_exist=True)
+            original_file = chapter_path.relative_to(novel_path).as_posix()
+            versions_path = safe_resolve(novel_path, ".versions")
+            versions_path.mkdir(exist_ok=True)
+        except (PathTraversalError, FileNotFoundError, ValueError, OSError):
+            return ""
+
+        content_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
+        with self._version_snapshot_lock:
+            autosaves = [
+                item
+                for item in self.list_versions(novel_id, original_file=original_file)
+                if item.get("version_type") == "autosave"
+            ]
+            latest = autosaves[0] if autosaves else None
+            now = datetime.utcnow()
+
+            if latest:
+                latest_at = self._version_timestamp_sort_key(latest)
+                if latest.get("file_hash") == content_hash:
+                    return str(latest.get("version_id") or "")
+                if (now - latest_at).total_seconds() < max(0, min_interval_seconds):
+                    return str(latest.get("version_id") or "")
+
+            version_id = str(uuid.uuid4())
+            snapshot_name = self._unique_snapshot_name(
+                versions_path,
+                f"{chapter_path.stem}_{now.strftime('%Y%m%d_%H%M%S')}",
+                chapter_path.suffix,
+            )
+            atomic_write_text(versions_path / snapshot_name, content)
+            atomic_write_json(versions_path / f"{version_id}.json", {
+                "version_id": version_id,
+                "timestamp": now.isoformat(),
+                "original_file": original_file,
+                "snapshot_file": snapshot_name,
+                "file_hash": content_hash,
+                "version_type": "autosave",
+                "track_for_stats": False,
+            })
+            self._prune_autosave_versions(versions_path, original_file, VERSION_LIMIT_PER_FILE)
+            return version_id
 
     def read_chapter(self, novel_id: str, chapter_filename: str) -> Optional[str]:
         """读取章节内容"""
@@ -472,7 +611,13 @@ class FileService:
             return (1, name)
         return sorted(chapters, key=sort_key)
 
-    def create_version_snapshot(self, novel_id: str, file_path: Path, version_type: str = "manual") -> str:
+    def create_version_snapshot(
+        self,
+        novel_id: str,
+        file_path: Path,
+        version_type: str = "manual",
+        track_for_stats: bool = True,
+    ) -> str:
         """创建文件版本快照"""
         try:
             novel_path = safe_resolve(self.novel_repo_path, novel_id, must_exist=True)
@@ -494,7 +639,15 @@ class FileService:
         # 生成快照文件名
         original_name = file_path.stem
         extension = file_path.suffix
-        snapshot_name = f"{original_name}_{timestamp}_{version_id[:8]}{extension}"
+        if version_type == "autosave":
+            readable_timestamp = now.strftime("%m%d_%H%M%S")
+            snapshot_name = self._unique_snapshot_name(
+                versions_path,
+                f"{original_name}_{readable_timestamp}",
+                extension,
+            )
+        else:
+            snapshot_name = f"{original_name}_{timestamp}_{version_id[:8]}{extension}"
         snapshot_path = versions_path / snapshot_name
 
         try:
@@ -512,24 +665,59 @@ class FileService:
                 "snapshot_file": snapshot_name,
                 "file_hash": file_hash,
                 "version_type": version_type,
+                "track_for_stats": bool(track_for_stats),
             }
 
             version_info_path = versions_path / f"{version_id}.json"
             atomic_write_json(version_info_path, version_info)
 
-            if version_type == "autosave":
-                self.record_autosave_backup(
-                    novel_id=novel_id,
-                    original_file=original_file,
-                    source_path=file_path,
-                    version_id=version_id,
-                    timestamp=version_info["timestamp"],
-                    file_hash=file_hash,
-                )
+            self._prune_versions(
+                versions_path=versions_path,
+                original_file=original_file,
+                keep=VERSION_LIMIT_PER_FILE,
+            )
 
             return version_id
         except Exception:
             return ""
+
+    def create_version_snapshot_if_changed(
+        self,
+        novel_id: str,
+        file_path: Path,
+        version_type: str = "external",
+        track_for_stats: bool = True,
+    ) -> str:
+        """Create a snapshot only when the latest snapshot has different content."""
+        try:
+            novel_path = safe_resolve(self.novel_repo_path, novel_id, must_exist=True)
+            file_path = Path(file_path).resolve()
+            file_path.relative_to(novel_path.resolve())
+            original_file = file_path.relative_to(novel_path).as_posix()
+            current_hash = self.get_file_hash(file_path)
+            if not current_hash:
+                return ""
+        except (PathTraversalError, FileNotFoundError, ValueError, OSError):
+            return ""
+
+        with self._version_snapshot_lock:
+            recent_versions = self.list_versions(novel_id, original_file=original_file, limit=1)
+            if recent_versions and recent_versions[0].get("file_hash") == current_hash:
+                return ""
+            return self.create_version_snapshot(
+                novel_id,
+                file_path,
+                version_type=version_type,
+                track_for_stats=track_for_stats,
+            )
+
+    def _unique_snapshot_name(self, versions_path: Path, base_name: str, extension: str) -> str:
+        candidate = f"{base_name}{extension}"
+        suffix = 2
+        while (versions_path / candidate).exists():
+            candidate = f"{base_name}_{suffix}{extension}"
+            suffix += 1
+        return candidate
 
     def record_autosave_backup(
         self,
@@ -546,7 +734,6 @@ class FileService:
             source_path = Path(source_path).resolve()
             source_path.relative_to(novel_path.resolve())
             backups_path = safe_resolve(novel_path, ".autosave_backups")
-            versions_path = safe_resolve(novel_path, ".versions")
             backups_path.mkdir(exist_ok=True)
         except (PathTraversalError, FileNotFoundError, ValueError, OSError):
             return False
@@ -577,14 +764,11 @@ class FileService:
                 "content": content,
             })
             versions.sort(key=self._version_timestamp_sort_key)
-            pruned_versions = versions[:-AUTOSAVE_VERSION_LIMIT]
-            backup["versions"] = versions[-AUTOSAVE_VERSION_LIMIT:]
+            backup["versions"] = list(reversed(self._versions_with_day_anchor(
+                list(reversed(versions)),
+                VERSION_LIMIT_PER_FILE,
+            )))
             atomic_write_json(backup_path, backup)
-
-            for item in pruned_versions:
-                old_version_id = item.get("version_id")
-                if old_version_id:
-                    self._delete_autosave_version_artifacts(versions_path, old_version_id)
 
             return True
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
@@ -596,7 +780,24 @@ class FileService:
         except (TypeError, ValueError):
             return datetime.min
 
-    def _delete_autosave_version_artifacts(self, versions_path: Path, version_id: str) -> None:
+    def _versions_with_day_anchor(self, newest_first: List[dict], keep: int) -> List[dict]:
+        """Keep recent versions plus one older-day boundary anchor."""
+        recent = newest_first[:max(0, keep)]
+        if not recent:
+            return []
+
+        oldest_recent_date = self._version_timestamp_sort_key(recent[-1]).date()
+        anchor = next(
+            (
+                item
+                for item in newest_first[len(recent):]
+                if self._version_timestamp_sort_key(item).date() < oldest_recent_date
+            ),
+            None,
+        )
+        return recent + ([anchor] if anchor else [])
+
+    def _delete_version_artifacts(self, versions_path: Path, version_id: str) -> None:
         try:
             meta_path = safe_resolve(versions_path, f"{version_id}.json")
             if not meta_path.exists() or not meta_path.is_file():
@@ -604,9 +805,6 @@ class FileService:
 
             with open(meta_path, "r", encoding="utf-8") as f:
                 info = json.load(f)
-            if info.get("version_type") != "autosave":
-                return
-
             snapshot_name = info.get("snapshot_file")
             if snapshot_name:
                 snapshot_path = safe_resolve(versions_path, snapshot_name)
@@ -616,7 +814,81 @@ class FileService:
         except (PathTraversalError, OSError, TypeError, ValueError, json.JSONDecodeError):
             return
 
-    def list_versions(self, novel_id: str) -> List[dict]:
+    def _prune_versions(self, versions_path: Path, original_file: str, keep: int) -> None:
+        file_versions: List[dict] = []
+        for meta_file in versions_path.glob("*.json"):
+            try:
+                with open(meta_file, "r", encoding="utf-8") as f:
+                    info = json.load(f)
+                if info.get("original_file") != original_file:
+                    continue
+                file_versions.append(info)
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                continue
+
+        file_versions.sort(key=self._version_timestamp_sort_key, reverse=True)
+        retained_ids = {
+            info.get("version_id")
+            for info in self._versions_with_day_anchor(file_versions, keep)
+        }
+        for info in file_versions:
+            version_id = info.get("version_id")
+            if version_id and version_id not in retained_ids:
+                self._delete_version_artifacts(versions_path, version_id)
+
+    def _prune_autosave_versions(self, versions_path: Path, original_file: str, keep: int) -> None:
+        autosaves = []
+        for meta_file in versions_path.glob("*.json"):
+            try:
+                with open(meta_file, "r", encoding="utf-8") as file:
+                    info = json.load(file)
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                continue
+            if (
+                isinstance(info, dict)
+                and info.get("original_file") == original_file
+                and info.get("version_type") == "autosave"
+            ):
+                autosaves.append(info)
+        autosaves.sort(key=self._version_timestamp_sort_key, reverse=True)
+        for info in autosaves[max(0, keep):]:
+            version_id = info.get("version_id")
+            if version_id:
+                self._delete_version_artifacts(versions_path, version_id)
+
+    def prune_all_versions(self, novel_id: str, keep: int = VERSION_LIMIT_PER_FILE) -> int:
+        """Prune every file in a novel to its most recent versions."""
+        try:
+            versions_path = safe_resolve(self.novel_repo_path, novel_id, ".versions", must_exist=True)
+        except (PathTraversalError, FileNotFoundError):
+            return 0
+
+        original_files = set()
+        before_count = 0
+        for meta_file in versions_path.glob("*.json"):
+            try:
+                with open(meta_file, "r", encoding="utf-8") as f:
+                    info = json.load(f)
+                original_file = info.get("original_file")
+                if original_file:
+                    original_files.add(original_file)
+                    before_count += 1
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                continue
+
+        for original_file in original_files:
+            self._prune_versions(versions_path, original_file, keep)
+
+        after_count = len(list(versions_path.glob("*.json")))
+        return max(0, before_count - after_count)
+
+    def list_versions(
+        self,
+        novel_id: str,
+        original_file: Optional[str] = None,
+        limit: Optional[int] = None,
+        version_type: Optional[str] = None,
+    ) -> List[dict]:
         """列出指定小说的版本快照信息。"""
         try:
             novel_path = safe_resolve(self.novel_repo_path, novel_id, must_exist=True)
@@ -628,13 +900,20 @@ class FileService:
             try:
                 with open(meta_file, 'r', encoding='utf-8') as f:
                     info = json.load(f)
+                if original_file and info.get("original_file") != original_file:
+                    continue
+                if version_type and info.get("version_type") != version_type:
+                    continue
                 # 兼容性字段
                 info["meta_file"] = meta_file.name
                 versions.append(info)
             except Exception:
                 continue
         # 按时间倒序
-        return sorted(versions, key=lambda x: x.get("timestamp", ""), reverse=True)
+        sorted_versions = sorted(versions, key=lambda x: x.get("timestamp", ""), reverse=True)
+        if limit is not None:
+            return sorted_versions[:max(0, limit)]
+        return sorted_versions
 
     def restore_version(self, novel_id: str, version_id: str) -> bool:
         """将指定版本快照恢复到其原始文件路径。"""
@@ -656,6 +935,7 @@ class FileService:
             dest_file = safe_resolve(novel_path, original_rel)
             dest_file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_snapshot, dest_file)
+            self._mark_versionless_write(dest_file)
             # 更新 novel_config 的更新时间
             cfg = self.get_novel_config(novel_id)
             if cfg:
@@ -875,10 +1155,15 @@ class FileService:
         deleted_filename = f"{timestamp}_{file_path.name}"
         deleted_file_path = deleted_path / deleted_filename
 
+        is_chapter = str(relative_path).replace("\\", "/").startswith("chapters/")
+        if is_chapter:
+            self._mark_versionless_delete(file_path)
         try:
             shutil.move(str(file_path), str(deleted_file_path))
             return True
         except Exception:
+            if is_chapter:
+                self.consume_versionless_delete(file_path)
             return False
 
     def delete_novel(self, novel_id: str) -> bool:
@@ -889,12 +1174,19 @@ class FileService:
             return False
         if not src_path.is_dir():
             return False
+        config = self.ensure_novel_uuid(novel_id)
         deleted_root = safe_resolve(self.novel_repo_path, "deleted")
         deleted_root.mkdir(exist_ok=True)
         timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
         dest_path = safe_resolve(deleted_root, f"{src_path.name}_{timestamp}")
         try:
             shutil.move(str(src_path), str(dest_path))
+            if config:
+                from app.services.writing_activity_service import WritingActivityService
+                from app.services.writing_snapshot_service import WritingSnapshotService
+
+                WritingActivityService(self).remove_novel(config["novel_uuid"])
+                WritingSnapshotService(self).remove_novel(config["novel_uuid"])
             return True
         except Exception:
             return False

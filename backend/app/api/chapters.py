@@ -3,6 +3,7 @@ from app.models import APIResponse, ChapterCreate, ChapterUpdate
 from app.auth import get_current_user
 from app.services.file_service import file_service
 from app.services.stats_service import stats_service
+from app.services.writing_activity_service import writing_activity_service
 import os
 import re
 
@@ -139,12 +140,15 @@ async def create_chapter(
         word_count = calculate_word_count(chapter_data.content)
 
         # 更新每日统计数据
-        stats_service.update_daily_stats(
+        activity_event = writing_activity_service.append_event(
             novel_id,
+            f"chapters/{chapter_filename}",
+            0,
             word_count["total"],
-            chapters_updated=1,
-            writing_time=0
+            "create",
         )
+        if activity_event is None and word_count["total"] != 0:
+            stats_service.update_daily_stats(novel_id, word_count["total"], chapters_updated=1)
 
         # 创建后返回最新的章节列表，前端可直接刷新本地状态
         chapters = file_service.list_chapters(novel_id)
@@ -238,16 +242,20 @@ async def update_chapter(
         new_filename = f"{new_order:03d}_{new_title}.{new_format}"
 
         # 写入新文件（先写后删，避免并发读到空文件）
-        version_id = file_service.write_chapter(
-            novel_id,
-            new_title,
-            new_content,
-            new_order,
-            new_format,
-            version_type="autosave" if chapter_data.autosave else "manual",
-        )
-        if new_filename != chapter_id:
-            file_service.delete_file(novel_id, f"chapters/{chapter_id}")
+        if chapter_data.autosave:
+            version_id = file_service.create_autosave_snapshot(novel_id, chapter_id, new_content)
+            new_filename = chapter_id
+        else:
+            version_id = file_service.write_chapter(
+                novel_id,
+                new_title,
+                new_content,
+                new_order,
+                new_format,
+                version_type="manual",
+            )
+            if new_filename != chapter_id:
+                file_service.delete_file(novel_id, f"chapters/{chapter_id}")
 
         if not version_id:
             raise HTTPException(
@@ -260,14 +268,17 @@ async def update_chapter(
         old_word_count = calculate_word_count(existing_content)
 
         # 计算字数差异并更新每日统计数据
-        word_count_diff = word_count["total"] - old_word_count["total"]
-        if word_count_diff != 0:
-            stats_service.update_daily_stats(
+        if not chapter_data.autosave:
+            activity_event = writing_activity_service.append_event(
                 novel_id,
-                word_count_diff,
-                chapters_updated=1 if word_count_diff > 0 else 0,
-                writing_time=0
+                f"chapters/{new_filename}",
+                old_word_count["total"],
+                word_count["total"],
+                "manual_save",
             )
+            word_count_diff = word_count["total"] - old_word_count["total"]
+            if activity_event is None and word_count_diff != 0:
+                stats_service.update_daily_stats(novel_id, word_count_diff, chapters_updated=1)
 
         return APIResponse(
             ok=True,
@@ -304,12 +315,27 @@ async def delete_chapter(
 ):
     """删除章节（移动到deleted目录）"""
     try:
+        existing_content = file_service.read_chapter(novel_id, chapter_id)
         success = file_service.delete_file(novel_id, f"chapters/{chapter_id}")
 
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="章节不存在或删除失败"
+            )
+
+        activity_event = writing_activity_service.append_event(
+            novel_id,
+            f"chapters/{chapter_id}",
+            writing_activity_service.count_words(existing_content or ""),
+            0,
+            "delete_chapter",
+        )
+        if activity_event is None and existing_content:
+            stats_service.update_daily_stats(
+                novel_id,
+                -writing_activity_service.count_words(existing_content),
+                chapters_updated=1,
             )
 
         return APIResponse(

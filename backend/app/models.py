@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
@@ -21,8 +21,25 @@ class UserLogin(BaseModel):
     password: str
 
 class UserInfo(BaseModel):
+    user_id: str
     email: str
     created_at: datetime
+    is_admin: bool = False
+    nickname: str = ""
+    avatar_url: str = ""
+    bio: str = ""
+
+class UserProfileUpdate(BaseModel):
+    nickname: Optional[str] = Field(default="", max_length=80)
+    avatar_url: Optional[str] = Field(default="", max_length=500)
+    bio: Optional[str] = Field(default="", max_length=500)
+
+    @field_validator("nickname", "avatar_url", "bio", mode="before")
+    @classmethod
+    def normalize_optional_text(cls, value):
+        if value is None:
+            return ""
+        return str(value).strip()
 
 class ChangePassword(BaseModel):
     old_password: str

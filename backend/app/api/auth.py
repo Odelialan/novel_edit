@@ -1,10 +1,22 @@
 from fastapi import APIRouter, HTTPException, status, Depends, Header
 from app.models import (
-    APIResponse, UserSetup, UserLogin, Token, UserInfo, ChangePassword, AdminGrantRequest
+    APIResponse, UserSetup, UserLogin, Token, UserInfo, UserProfileUpdate,
+    ChangePassword, AdminGrantRequest
 )
 from app.auth import auth_service, get_current_user, get_current_admin
 
 router = APIRouter()
+
+def serialize_user_info(user_info: UserInfo) -> dict:
+    return {
+        "user_id": user_info.user_id,
+        "email": user_info.email,
+        "created_at": user_info.created_at.isoformat(),
+        "is_admin": user_info.is_admin,
+        "nickname": user_info.nickname,
+        "avatar_url": user_info.avatar_url,
+        "bio": user_info.bio,
+    }
 
 @router.post("/admin/setup", response_model=APIResponse)
 async def setup_user(user_data: UserSetup, x_admin_setup_token: str = Header(default="")):
@@ -108,11 +120,7 @@ async def get_me(current_user: dict = Depends(get_current_user)):
 
         return APIResponse(
             ok=True,
-            data={
-                "email": user_info.email,
-                "created_at": user_info.created_at.isoformat(),
-                "is_admin": bool(current_user.get("is_admin", False)),
-            }
+            data=serialize_user_info(user_info)
         )
     except HTTPException as e:
         return APIResponse(
@@ -154,6 +162,51 @@ async def change_password(
         return APIResponse(
             ok=False,
             error={"code": "500", "msg": f"密码修改失败: {str(e)}"}
+        )
+
+@router.patch("/profile", response_model=APIResponse)
+async def update_profile(
+    profile_data: UserProfileUpdate,
+    current_user: dict = Depends(get_current_user)
+):
+    """更新当前用户个人资料"""
+    try:
+        success = auth_service.update_profile(
+            current_user["user_id"],
+            profile_data.nickname or "",
+            profile_data.avatar_url or "",
+            profile_data.bio or "",
+        )
+
+        if not success:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="用户不存在"
+            )
+
+        user_info = auth_service.get_user_info(current_user["user_id"])
+        if not user_info:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="用户不存在"
+            )
+
+        return APIResponse(
+            ok=True,
+            data={
+                "message": "个人资料已保存",
+                "user": serialize_user_info(user_info),
+            }
+        )
+    except HTTPException as e:
+        return APIResponse(
+            ok=False,
+            error={"code": str(e.status_code), "msg": e.detail}
+        )
+    except Exception as e:
+        return APIResponse(
+            ok=False,
+            error={"code": "500", "msg": f"个人资料保存失败: {str(e)}"}
         )
 
 @router.post("/reset", response_model=APIResponse)

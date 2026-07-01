@@ -37,6 +37,7 @@ import { useAuthStore } from '@/store/authStore'
 import AIPromptOverview from './ai-prompts/AIPromptOverview'
 import AIPromptOutlineWriting from './ai-prompts/AIPromptOutlineWriting'
 import APIKeySettings from './APIKeySettings'
+import UserProfileModal from './UserProfileModal'
 
 const { Header, Content } = Layout
 const { Title } = Typography
@@ -56,6 +57,7 @@ export default function MainApp() {
   const [navWidth, setNavWidth] = useState(280)
   const [cacheRetentionDays, setCacheRetentionDays] = useState(15)
   const [isClearingCache, setIsClearingCache] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [cleanupSummary, setCleanupSummary] = useState<{
     novels: number
     deletedFiles: number
@@ -188,7 +190,8 @@ export default function MainApp() {
     {
       key: 'profile',
       icon: <UserOutlined />,
-      label: '个人资料'
+      label: '个人资料',
+      onClick: () => setProfileOpen(true)
     },
     {
       key: 'settings',
@@ -613,8 +616,8 @@ export default function MainApp() {
               trigger={['click']}
             >
               <Button type="text" className="flex items-center">
-                <Avatar icon={<UserOutlined />} className="mr-2" />
-                <span className="hidden sm:inline">{user?.email || '用户'}</span>
+                <Avatar src={user?.avatar_url || undefined} icon={<UserOutlined />} className="mr-2" />
+                <span className="hidden sm:inline">{user?.nickname || user?.email || '用户'}</span>
               </Button>
             </Dropdown>
           </Space>
@@ -627,6 +630,7 @@ export default function MainApp() {
           {renderContent()}
         </Content>
       </Layout>
+      <UserProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
     </Layout>
   )
 }

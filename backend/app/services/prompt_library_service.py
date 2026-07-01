@@ -7,7 +7,7 @@ import types
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from app.services.file_service import file_service
+from app.services.file_service import LEGACY_DATA_OWNER_EMAIL, file_service
 from app.utils.safe_io import PathTraversalError, safe_resolve
 
 logger = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ DEFAULT_PROMPTS: PromptTree = {
 
 class PromptLibraryService:
     def get_all_prompts(self) -> PromptTree:
-        module = self._load_prompts_module()
+        module = self._load_prompts_module() or self._load_owner_prompts_module()
         all_prompts = getattr(module, "ALL_PROMPTS", None) if module else None
         if isinstance(all_prompts, dict):
             return copy.deepcopy(all_prompts)
@@ -86,7 +86,7 @@ class PromptLibraryService:
         return copy.deepcopy(self.get_all_prompts().get(category, {}))
 
     def get_prompt(self, category: str, prompt_type: Optional[str] = None) -> Any:
-        module = self._load_prompts_module()
+        module = self._load_prompts_module() or self._load_owner_prompts_module()
         if module and hasattr(module, "get_prompt"):
             try:
                 return module.get_prompt(category, prompt_type)
@@ -111,6 +111,16 @@ class PromptLibraryService:
     def _load_prompts_module(self):
         try:
             prompt_file = safe_resolve(file_service.novel_repo_path, "ai_prompts", "prompts.py")
+        except PathTraversalError:
+            return None
+        if not prompt_file.exists() or not prompt_file.is_file():
+            return None
+        return self._load_package_module(prompt_file)
+
+    def _load_owner_prompts_module(self):
+        try:
+            owner_repo_path = file_service.user_repo_path(email=LEGACY_DATA_OWNER_EMAIL)
+            prompt_file = safe_resolve(owner_repo_path, "ai_prompts", "prompts.py")
         except PathTraversalError:
             return None
         if not prompt_file.exists() or not prompt_file.is_file():

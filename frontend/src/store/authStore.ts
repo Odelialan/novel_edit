@@ -3,8 +3,13 @@ import Cookies from 'js-cookie'
 import { api } from '@/lib/api'
 
 interface User {
+  user_id?: string
   email: string
   created_at: string
+  is_admin?: boolean
+  nickname?: string
+  avatar_url?: string
+  bio?: string
 }
 
 export interface SetupResult {
@@ -18,7 +23,7 @@ interface AuthState {
   token: string | null
   login: (email: string, password: string) => Promise<boolean>
   logout: () => void
-  checkAuth: () => void
+  checkAuth: () => Promise<void>
   register: (email: string, password: string) => Promise<SetupResult>
 }
 

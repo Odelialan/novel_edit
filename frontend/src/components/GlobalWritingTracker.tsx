@@ -2,13 +2,12 @@
 
 import { useEffect, useState, useMemo } from 'react'
 import { Card, Row, Col, Typography, Divider, Spin, Progress, Statistic, Button, Modal, Form, InputNumber, message, Tabs, Calendar, Badge } from 'antd'
-import { TrophyOutlined, CalendarOutlined, ClockCircleOutlined, BellOutlined, LineChartOutlined, BookOutlined, FireOutlined, AimOutlined, EditOutlined } from '@ant-design/icons'
+import { TrophyOutlined, CalendarOutlined, ClockCircleOutlined, LineChartOutlined, BookOutlined, FireOutlined, AimOutlined, EditOutlined } from '@ant-design/icons'
 import { useAuthStore } from '@/store/authStore'
 import dynamic from 'next/dynamic'
-import dayjs, { Dayjs } from 'dayjs'
+import dayjs from 'dayjs'
 
 const { Text, Title, Paragraph } = Typography
-const { TabPane } = Tabs
 const LinePlot: any = dynamic(() => import('@ant-design/plots').then(m => m.Line), { ssr: false })
 
 interface GlobalWritingStats {
@@ -37,6 +36,17 @@ interface DailyStats {
   novels_updated: number
 }
 
+interface WritingRankingSummary {
+  date: string
+  week_start: string
+  updated_at: string
+  daily_words: number
+  weekly_words: number
+  daily_rank?: number | null
+  weekly_rank?: number | null
+  total_users: number
+}
+
 interface NovelProgress {
   id: string
   title: string
@@ -56,11 +66,15 @@ export default function GlobalWritingTracker() {
   const [globalStats, setGlobalStats] = useState<GlobalWritingStats | null>(null)
   const [globalGoals, setGlobalGoals] = useState<GlobalWritingGoals | null>(null)
   const [dailyStats, setDailyStats] = useState<DailyStats[]>([])
+  const [rankingSummary, setRankingSummary] = useState<WritingRankingSummary | null>(null)
   const [novelsProgress, setNovelsProgress] = useState<NovelProgress[]>([])
   const [loading, setLoading] = useState(false)
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false)
   const [goalForm] = Form.useForm()
   const formatWords = (value: number) => `${Number(value || 0).toLocaleString()} 字`
+  const formatRank = (value?: number | null) => (
+    typeof value === 'number' && value > 0 ? value.toLocaleString() : '-'
+  )
 
   useEffect(() => {
     loadGlobalStats()
@@ -70,11 +84,12 @@ export default function GlobalWritingTracker() {
     try {
       setLoading(true)
       const requestTime = Date.now()
-      const [statsRes, goalsRes, dailyRes, novelsRes] = await Promise.all([
+      const [statsRes, goalsRes, dailyRes, novelsRes, rankingRes] = await Promise.all([
         fetch(`/api/writing/global/stats?t=${requestTime}`, { headers, cache: 'no-store' }),
         fetch(`/api/writing/global/goals?t=${requestTime}`, { headers, cache: 'no-store' }),
         fetch(`/api/writing/global/daily?days=30&t=${requestTime}`, { headers, cache: 'no-store' }),
-        fetch(`/api/writing/global/novels-progress?t=${requestTime}`, { headers, cache: 'no-store' })
+        fetch(`/api/writing/global/novels-progress?t=${requestTime}`, { headers, cache: 'no-store' }),
+        fetch(`/api/writing/global/ranking-summary?t=${requestTime}`, { headers, cache: 'no-store' })
       ])
 
       if (statsRes.ok) {
@@ -92,6 +107,10 @@ export default function GlobalWritingTracker() {
       if (novelsRes.ok) {
         const j = await novelsRes.json()
         if (j.ok) setNovelsProgress(j.data?.novels || [])
+      }
+      if (rankingRes.ok) {
+        const j = await rankingRes.json()
+        if (j.ok) setRankingSummary(j.data?.summary || null)
       }
     } catch {
       message.error('加载全局统计失败')
@@ -134,15 +153,16 @@ export default function GlobalWritingTracker() {
 
   const weeklyData = useMemo(() => {
     const weekly = []
+    const today = dayjs().startOf('day')
+    const currentWeekStart = today.subtract((today.day() + 6) % 7, 'day')
+
     for (let i = 0; i < 4; i++) {
-      const weekStart = new Date()
-      weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 7 * i))
-      const weekEnd = new Date(weekStart)
-      weekEnd.setDate(weekEnd.getDate() + 6)
+      const weekStart = currentWeekStart.subtract(3 - i, 'week')
+      const weekEnd = weekStart.add(6, 'day')
 
       const weekStats = dailyStats.filter(stat => {
-        const statDate = new Date(stat.date)
-        return statDate >= weekStart && statDate <= weekEnd
+        const statDate = dayjs(stat.date).startOf('day')
+        return !statDate.isBefore(weekStart, 'day') && !statDate.isAfter(weekEnd, 'day')
       })
 
       const totalWords = weekStats.reduce((sum, stat) => sum + stat.word_count, 0)
@@ -150,14 +170,21 @@ export default function GlobalWritingTracker() {
       const totalNovels = weekStats.reduce((sum, stat) => sum + stat.novels_updated, 0)
 
       weekly.push({
-        week: `第${4-i}周`,
+        week: `${weekStart.format('MM/DD')}-${weekEnd.format('MM/DD')}`,
         words: totalWords,
         chapters: totalChapters,
         novels: totalNovels
       })
     }
-    return weekly.reverse()
+    return weekly
   }, [dailyStats])
+
+  const rankingTitle = rankingSummary?.date
+    ? `${dayjs(rankingSummary.date).format('MM月DD日')} 码字排行`
+    : '码字排行'
+  const rankingUpdatedAt = rankingSummary?.updated_at
+    ? dayjs(rankingSummary.updated_at).format('MM月DD日 HH:mm')
+    : ''
 
   const chartConfig = {
     data: chartData,
@@ -318,6 +345,46 @@ export default function GlobalWritingTracker() {
               </div>
             )}
 
+            {rankingSummary && (
+              <Card size="small" className="mb-4">
+                <div className="mb-3">
+                  <div className="text-base font-semibold">{rankingTitle}</div>
+                  {rankingUpdatedAt && (
+                    <div className="text-xs text-gray-400">{rankingUpdatedAt}</div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-[1fr_auto_1fr] gap-4">
+                  <div>
+                    <div className="text-sm text-gray-500">今日码字</div>
+                    <div className="mt-1 text-2xl font-semibold text-blue-600">
+                      {rankingSummary.daily_words.toLocaleString()}
+                    </div>
+                    <div className="mt-3 text-sm text-gray-500">今日排名</div>
+                    <div className="mt-1 text-xl font-semibold text-blue-600">
+                      {formatRank(rankingSummary.daily_rank)}
+                    </div>
+                  </div>
+
+                  <div className="w-px bg-gray-200" />
+
+                  <div>
+                    <div className="text-sm text-gray-500">本周码字</div>
+                    <div className="mt-1 text-2xl font-semibold text-blue-600">
+                      {rankingSummary.weekly_words.toLocaleString()}
+                    </div>
+                    <div className="mt-3 text-sm text-gray-500">本周排名</div>
+                    <div className="mt-1 text-xl font-semibold text-blue-600">
+                      {formatRank(rankingSummary.weekly_rank)}
+                    </div>
+                  </div>
+                </div>
+
+                <Divider className="my-3" />
+                <div className="text-xs text-gray-500">所有用户排行 · {rankingSummary.total_users} 人</div>
+              </Card>
+            )}
+
             {globalGoals && (
               <div>
                 <Title level={5}><AimOutlined className="mr-2" />写作目标</Title>
@@ -431,6 +498,7 @@ export default function GlobalWritingTracker() {
                     <div className="flex flex-col items-center gap-1">
                       <Badge
                         count={stats.word_count.toLocaleString()}
+                        overflowCount={Number.MAX_SAFE_INTEGER}
                         style={{ backgroundColor: '#52c41a' }}
                         title={`${stats.word_count} 字`}
                       />
